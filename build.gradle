@@ -1,0 +1,4 @@
+// Root build file for vivo-connect-android
+tasks.register('clean', Delete) {
+    delete rootProject.layout.buildDirectory
+}

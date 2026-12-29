@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">vivo 投屏控制（非官方）</string>
+    <string name="hint_ip">vivo 手机局域网 IP，例如 192.168.1.23</string>
+    <string name="connect">连接</string>
+    <string name="disconnect">断开</string>
+    <string name="discover">SSDP 发现</string>
+    <string name="pair_guide">配对与授权指引：\n1. 控制端与 vivo 手机连接同一个 Wi-Fi（或手机热点）。\n2. 在 vivo 手机打开「办公套件 / 互传」，允许局域网互联并解锁屏幕。\n3. 首次连接时手机会弹出授权对话框，请点击「允许 / 信任此设备」。\n4. 查看 vivo IP：手机「设置 → WLAN → 点击当前网络」查看 IP 地址；或在办公套件设备信息中查看。\n5. 这通常要求两端登录同一 vivo 账号；vivo 平板通常没有 10381 投屏端口。\n6. 本应用为非官方实验性客户端，尚未在真 vivo 手机上验证。</string>
+    <string name="video_placeholder">投屏画面将在此显示（需连接支持 :10381 的 vivo 手机）</string>
+    <string name="log_label">状态日志</string>
+    <string name="devices_label">发现的设备（点击填入 IP）</string>
+</resources>

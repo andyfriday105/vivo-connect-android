@@ -1,0 +1,39 @@
+plugins {
+    id 'com.android.application' version '8.5.2'
+}
+
+android {
+    namespace 'com.vivoconnect.android'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.vivoconnect.android'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '0.1.0'
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+}
+
+dependencies {
+    // Zero heavy runtime dependencies: java.net + hand-written minimal WebSocket client.
+    testImplementation 'junit:junit:4.13.2'
+}

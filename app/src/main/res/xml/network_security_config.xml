@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  LAN fallback uses plain HTTP/WS and self-signed HTTPS/WSS on a local vivo device.
+  Security note: this config permits cleartext to all hosts for LAN fallback only.
+  Production deployments should restrict cleartext to private LAN subnets and use
+  proper certificate pinning once vivo publishes an official certificate.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

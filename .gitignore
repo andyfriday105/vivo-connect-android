@@ -1,0 +1,22 @@
+# Gradle / Android build outputs
+build/
+app/build/
+.gradle/
+local.properties
+*.iml
+.idea/
+captures/
+output.json
+
+# APK / signing artifacts (never commit binaries)
+*.apk
+*.aab
+*.ap_
+*.dex
+*.jks
+*.keystore
+
+# Local only
+evidence/
+REPORT.md
+*.log
