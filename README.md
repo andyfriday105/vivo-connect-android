@@ -44,7 +44,7 @@
 
 ## 未实现 / 实验性 / 未验证
 
-- **尚未在真 vivo 手机上验证投屏与反控**：开发环境只有云手机与本地 mock 服务，无真实 vivo 设备，故真实握手、视频解码和触控效果均未经实机确认。云手机上的 mock E2E 只证明客户端对参考协议的实现与容错逻辑。
+- **单机自环回测试时「能看不能摸」**：若 APK 与被控 vivo 手机是同一台设备，触摸注入会落回本 App 自身窗口，视觉上无响应——这是拓扑假象，非缺陷；触控反控管线已实测工作（触摸点击/滑动日志+MOUSE_EVENT 发出）。请将 APK 安装到**第二台 Android 设备**（平板/另一台手机）进行真实跨设备操控，详见 [docs/real-device-test.md](docs/real-device-test.md) §8。
 - 无桌面端 `vivoesService` 原生近场桥接：`es-ssdp` / `es-preconnect` / `es-ble` 发现与 `connectSSDP` 唤醒依赖 Windows 原生服务及其私有信令，APK 只能直连已经开放的 `:10380`；无 BLE/Wi-Fi Direct、扫码云端连接、USB ADB forward、文件管理、电脑模式、键鼠协同、音频输出（投屏请求中 `no_audio: true`）。
 - 关键帧请求按钮发送 `{"type":"request_keyframe"}` + `RESOLUTION_SETTINGS`（best-effort，参考桌面查看器协议，未确认手机端 `/mirror/control` 必然响应）。
 - `PC_MIRROR_CONFIG` 隐私过滤依赖 OriginOS `:10381` 引擎；vivo 平板通常不开放 `:10381`。
@@ -87,6 +87,6 @@ python3 tools/mock_vivo.py --host 0.0.0.0 --events /tmp/mock_vivo_events.log
 
 此外，对官方 `vivoesService` 原生二进制字符串表的逆向交叉验证了 SSDP 线协议（`M-SEARCH`/`NOTIFY`/`RESPONSE` 报文模板、旧固件头格式、`compatGsonStr` JSON 字段、`connectSSDP` 唤醒语义），完整证据与字段对照见 [docs/ssdp-reverse.md](docs/ssdp-reverse.md)。
 
-真机（vivo X50 / Android 13）实测验证了 10380 握手、`req_authrity` 投屏授权与 10381 镜像通道的线上行为（含 `res_authrity` 无冒号响应格式、锁屏业务码 `0007`、解锁态自动授权无弹窗、`SCREEN_START` 后 H.264 流直通），并完成了 APK 端到端验证（v0.1.10：修复授权后 10381 秒级启动延迟导致的连接竞态，投屏画面 1080x2376 稳定出流），详见 [docs/real-device-test.md](docs/real-device-test.md)。
+真机（vivo X50 / Android 13）实测验证了 10380 握手、`req_authrity` 投屏授权与 10381 镜像通道的线上行为（含 `res_authrity` 无冒号响应格式、锁屏业务码 `0007`、解锁态自动授权无弹窗、`SCREEN_START` 后 H.264 流直通），完成了 APK 端到端验证（v0.1.10：修复授权后 10381 秒级启动延迟导致的连接竞态，投屏画面 1080x2376 稳定出流），并实证触控反控管线（`adb input tap/swipe` 注入 → logView「触摸点击/滑动 …耗时 Xms」→ `MOUSE_EVENT` 经 `/mirror/control` 发出；协议层 MOUSE_EVENT/KEYCODE_EVENT 注入此前已验证能打开手机 App、返回桌面），详见 [docs/real-device-test.md](docs/real-device-test.md)。
 
 本项目 LICENSE 为 MIT。
