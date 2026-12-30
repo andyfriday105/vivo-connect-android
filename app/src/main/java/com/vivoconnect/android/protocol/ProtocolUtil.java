@@ -287,8 +287,8 @@ public final class ProtocolUtil {
                 + "或在 vivo 办公套件连接页发起连接以唤醒 10380";
         }
         if (e instanceof java.net.SocketTimeoutException || msg.toLowerCase(Locale.ROOT).contains("timed out")) {
-            return "[" + stage + "] TCP 连接超时 (" + detail + ")：两端可能不在同一 Wi-Fi、路由器开启了 AP 隔离、"
-                + "或输入的 IP 有误（请以 vivo 设置 → WLAN 显示的 IP 为准）";
+            return "[" + stage + "] 等待手机响应超时 (" + detail + ")：TCP/TLS 已建立但手机未在超时时间内回复 HTTP；"
+                + "请确认当前 IP 就是 SSDP 发现的 vivo 设备（避免连接到旧 IP），手机已解锁、办公套件/互传已开启";
         }
         if (isTlsFallbackError(e)) {
             return "[" + stage + "] TLS 握手失败 (" + detail + ")：设备证书为自签或协议不匹配，已尝试降级明文";

@@ -29,7 +29,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="v0.1.3 · 局域网 10380/10381 协议 · 非 vivo 官方"
+                android:text="v0.1.4 · 局域网 10380/10381 协议 · 非 vivo 官方"
                 android:textSize="11sp"
                 android:textColor="#6B7280" />
 

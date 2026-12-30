@@ -55,6 +55,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private SurfaceView mirrorSurface;
 
     private VivoSession session;
+    private final List<SsdpProtocol.Device> lastDiscovered = new ArrayList<>();
     private final StringBuilder logBuffer = new StringBuilder();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable hideOverlayTask = () -> hideOverlay();
@@ -130,7 +131,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
         });
 
-        appendLog("vivo 投屏控制 v0.1.3（非官方）。仅支持局域网直连；首次使用需同 Wi-Fi 并在 vivo 手机上允许授权。");
+        appendLog("vivo 投屏控制 v0.1.4（非官方）。仅支持局域网直连；首次使用需同 Wi-Fi 并在 vivo 手机上允许授权。");
         appendLog("本机标识 pcDeviceId=" + pcDeviceId + "（SSDP 与握手共用）");
         appendLog("安全提示：TLS 自签跳过校验且允许明文，请仅在可信局域网使用。");
 
@@ -144,6 +145,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
             if (imm != null) imm.hideSoftInputFromWindow(ipInput.getWindowToken(), 0);
             ipInput.clearFocus();
+            for (SsdpProtocol.Device d : lastDiscovered) {
+                if (!ip.trim().equals(d.ip)) {
+                    appendLog("IP 提示：当前输入 " + ip.trim() + "，SSDP 发现的设备是 " + d.ip
+                        + "；若握手超时，请点击设备列表改用 " + d.ip);
+                }
+            }
             enterFullscreen(false);
             Surface s = mirrorSurface.getHolder().getSurface();
             session.connect(ip, s != null && s.isValid() ? s : null);
@@ -414,6 +421,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 scanning = false;
                 discoverBtn.setEnabled(true);
                 deviceList.removeAllViews();
+                lastDiscovered.clear();
+                lastDiscovered.addAll(result);
                 if (result.isEmpty()) {
                     appendLog("未发现 vivo 设备（云手机/无 vivo 设备环境属正常）。请手动输入 vivo 手机局域网 IP。");
                     Toast.makeText(this, "未发现 vivo 设备，请手动输入 IP", Toast.LENGTH_SHORT).show();
@@ -462,7 +471,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void shareLogs() {
         Intent intent = new Intent(Intent.ACTION_SEND);
         intent.setType("text/plain");
-        intent.putExtra(Intent.EXTRA_SUBJECT, "vivo-connect-android 连接诊断日志 v0.1.3");
+        intent.putExtra(Intent.EXTRA_SUBJECT, "vivo-connect-android 连接诊断日志 v0.1.4");
         intent.putExtra(Intent.EXTRA_TEXT, logBuffer.toString());
         try {
             startActivity(Intent.createChooser(intent, "分享连接诊断日志"));
