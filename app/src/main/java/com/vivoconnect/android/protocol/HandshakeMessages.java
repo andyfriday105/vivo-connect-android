@@ -16,6 +16,11 @@ public final class HandshakeMessages {
     public static final String HTTP_VERSION_HEADER = "X-ES-HTTP-VERSION";
     /** Reference: '1' for non-macOS (win32/linux), '2' for darwin. Android uses '1'. */
     public static final String PC_SYSTEM_TYPE_ANDROID = "1";
+    /**
+     * The LAN service identifies the peer as a PC client; report the tested desktop
+     * platform string rather than "android", which the phone may treat as a mobile peer.
+     */
+    public static final String PC_OS_TYPE = "win32";
 
     private HandshakeMessages() {}
 

@@ -65,6 +65,8 @@ public final class VivoSession {
     private Thread connectThread;
 
     private volatile int sessionId = 0;
+    private volatile java.util.concurrent.CountDownLatch authLatch = new java.util.concurrent.CountDownLatch(1);
+    private volatile Boolean authGranted;
     private volatile int deviceWidth = 1260;
     private volatile int deviceHeight = 2800;
     private volatile int frameWidth = 720;
@@ -75,8 +77,8 @@ public final class VivoSession {
     public VivoSession(String pcDeviceId, Ui ui) {
         this.ui = ui;
         this.pcDeviceId = pcDeviceId;
-        // Real Android OS info instead of hardcoded "android"/"14" (reference: os.platform()/os.release()).
-        this.pcOsType = "android";
+        // Report the tested desktop platform in pcOsType; only the OS release carries Android info.
+        this.pcOsType = HandshakeMessages.PC_OS_TYPE;
         this.pcOsVersion = Build.VERSION.RELEASE == null
             ? String.valueOf(Build.VERSION.SDK_INT) : Build.VERSION.RELEASE;
     }
@@ -123,6 +125,8 @@ public final class VivoSession {
         connectToken = ProtocolUtil.generateConnectToken(localIp);
         surfaceRef = surface;
         active = true;
+        authGranted = null;
+        authLatch = new java.util.concurrent.CountDownLatch(1);
         log("开始连接 " + clean + ":10380（本机 " + localIp
             + "，connectToken=SHA256(pcIp+4位随机)=" + connectToken.substring(0, 8) + "…）");
         ui.state("连接中：" + clean);
@@ -260,8 +264,6 @@ public final class VivoSession {
         throw new IOException("[3/6] /version 三次尝试均失败: " + ProtocolUtil.explainConnectFailure("/version", last));
     }
 
-    private static final String USER_AGENT = "vivo-connect-android/0.1.2";
-
     private static HttpResult post(String ip, String scheme, String path, Map<String, String> headers,
                                    String body, int connectTimeout, int readTimeout) throws IOException {
         URL url = new URL(scheme + "://" + ip + ":10380" + path);
@@ -282,7 +284,7 @@ public final class VivoSession {
         conn.setRequestProperty("Accept-Encoding", "identity");
         conn.setRequestProperty("Content-Type", "application/json");
         conn.setRequestProperty("Content-Length", String.valueOf(bytes.length));
-        conn.setRequestProperty("User-Agent", USER_AGENT);
+        // Match the reference Node client: no explicit User-Agent header is sent.
         for (Map.Entry<String, String> e : headers.entrySet()) conn.setRequestProperty(e.getKey(), e.getValue());
         try {
             try (OutputStream os = conn.getOutputStream()) {
@@ -320,6 +322,20 @@ public final class VivoSession {
                 log("[5/6] 心跳 /ws/heart-beat 已连接 (" + scheme + ")，协商子协议: "
                     + (ws.getNegotiatedProtocol().isEmpty() ? "(无)" : ws.getNegotiatedProtocol()));
                 startHeartbeat();
+                ws.sendText("req_authrity");
+                log("已发送 req_authrity，等待手机投屏授权响应（最长 8 秒）");
+                try {
+                    if (!authLatch.await(8, TimeUnit.SECONDS)) {
+                        log("授权响应超时，继续尝试投屏");
+                    } else if (Boolean.FALSE.equals(authGranted)) {
+                        throw new IOException("手机端未授权或已取消投屏 (auth=0)");
+                    } else if (authGranted != null && !authGranted) {
+                        throw new IOException("手机端投屏授权失败 (auth=2)");
+                    }
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("连接被取消", ie);
+                }
                 return;
             } catch (IOException e) {
                 if (first == null) first = e;
@@ -411,6 +427,21 @@ public final class VivoSession {
             @Override public void onOpen(String negotiated) {}
             @Override public void onText(String text) {
                 if (text == null) return;
+                if (text.startsWith("res_authrity")) {
+                    String body = text.substring("res_authrity".length());
+                    if (body.startsWith(":")) body = body.substring(1);
+                    Map<String, Object> parsed = HandshakeMessages.parseResponse(body.trim());
+                    if (parsed != null && parsed.containsKey("auth")) {
+                        int code = Json.num(parsed, "auth", -1);
+                        authGranted = code == 1;
+                        log("投屏授权响应 res_authrity: auth=" + code);
+                    } else {
+                        authGranted = true;
+                        log("投屏授权响应 res_authrity（无 auth 字段，按已授权处理）");
+                    }
+                    authLatch.countDown();
+                    return;
+                }
                 if (text.startsWith("DEVICE_INFO:")) {
                     Map<String, Object> info = MirrorProtocol.parseDeviceInfo(text);
                     int w = Json.num(info, "video_width", 0);

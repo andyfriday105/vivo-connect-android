@@ -58,13 +58,13 @@ public class ProtocolTest {
     }
 
     @Test public void versionBodyHasRequiredFields() {
-        String body = HandshakeMessages.buildVersionBody("PCID", "CONN", "TOK", "android", "14", 123456L);
+        String body = HandshakeMessages.buildVersionBody("PCID", "CONN", "TOK", HandshakeMessages.PC_OS_TYPE, "14", 123456L);
         Map<String, Object> m = Json.parseObject(body);
         assertEquals("7.0.6", Json.str(m, "version"));
         assertEquals(1155, ((Number) m.get("connBaseVersionCode")).intValue());
         assertEquals("TOK", Json.str(m, "token"));
         assertEquals("PCID", Json.str(m, "pcDeviceId"));
-        assertEquals("android", Json.str(m, "pcOsType"));
+        assertEquals(HandshakeMessages.PC_OS_TYPE, Json.str(m, "pcOsType"));
         assertEquals(false, m.get("isAutoConnect"));
     }
 
@@ -318,11 +318,11 @@ public class ProtocolTest {
         String cid = ProtocolUtil.generateConnectionId(1767000000000L);
         assertTrue(cid.matches("[A-Za-z0-9]{4}_1767000000000"));
         String body = HandshakeMessages.buildVersionBody(
-            deviceId, cid, "TOK", "android", "14", 1767000000000L);
+            deviceId, cid, "TOK", HandshakeMessages.PC_OS_TYPE, "14", 1767000000000L);
         Map<String, Object> m = Json.parseObject(body);
         assertEquals(cid, Json.str(m, "connectionId"));
         assertEquals(deviceId, Json.str(m, "pcDeviceId"));
-        assertEquals("android", Json.str(m, "pcOsType"));
+        assertEquals(HandshakeMessages.PC_OS_TYPE, Json.str(m, "pcOsType"));
         assertEquals("14", Json.str(m, "pcOsVersion"));
         // SSDP and handshake share the exact same pcDeviceId
         assertTrue(SsdpProtocol.buildSearchPacket(deviceId).contains("deviceId:" + deviceId));

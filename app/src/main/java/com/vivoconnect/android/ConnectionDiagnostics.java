@@ -59,7 +59,8 @@ public final class ConnectionDiagnostics {
 
         String versionBody = HandshakeMessages.buildVersionBody(
             pcDeviceId, ProtocolUtil.generateConnectionId(), token,
-            "android", Build.VERSION.RELEASE == null ? String.valueOf(Build.VERSION.SDK_INT) : Build.VERSION.RELEASE,
+            HandshakeMessages.PC_OS_TYPE,
+            Build.VERSION.RELEASE == null ? String.valueOf(Build.VERSION.SDK_INT) : Build.VERSION.RELEASE,
             System.currentTimeMillis());
         String scheme = "127.0.0.1".equals(ip) ? "http" : "https";
         try {
@@ -87,8 +88,6 @@ public final class ConnectionDiagnostics {
         log.log("===== 连接诊断结束 =====");
     }
 
-    private static final String USER_AGENT = "vivo-connect-android/0.1.2";
-
     private static HttpResult post(String ip, String scheme, String path, Map<String, String> headers,
                                    String body, int connectTimeout, int readTimeout) throws Exception {
         URL url = new URL(scheme + "://" + ip + ":10380" + path);
@@ -107,7 +106,7 @@ public final class ConnectionDiagnostics {
         conn.setRequestProperty("Accept-Encoding", "identity");
         conn.setRequestProperty("Content-Type", "application/json");
         conn.setRequestProperty("Content-Length", String.valueOf(body.getBytes(StandardCharsets.UTF_8).length));
-        conn.setRequestProperty("User-Agent", USER_AGENT);
+        // Match the reference Node client: no explicit User-Agent header is sent.
         for (Map.Entry<String, String> e : headers.entrySet()) conn.setRequestProperty(e.getKey(), e.getValue());
         try {
             try (OutputStream os = conn.getOutputStream()) {
