@@ -286,7 +286,14 @@ public final class ProtocolUtil {
                 + "请先在 vivo 手机打开「办公套件/互传」并允许局域网连接，再点连接；"
                 + "或在 vivo 办公套件连接页发起连接以唤醒 10380";
         }
-        if (e instanceof java.net.SocketTimeoutException || msg.toLowerCase(Locale.ROOT).contains("timed out")) {
+        String lowerMsg = msg.toLowerCase(Locale.ROOT);
+        boolean connectStage = e instanceof java.net.SocketTimeoutException
+            && (lowerMsg.contains("failed to connect") || lowerMsg.contains("connect to /"));
+        if (connectStage) {
+            return "[" + stage + "] TCP 连接超时 (" + detail + ")：:10380 端口未开放或被防火墙丢弃；"
+                + "请先解锁手机、打开办公套件/互传并在连接电脑页唤醒服务，再确认使用的是 SSDP 发现的 IP";
+        }
+        if (e instanceof java.net.SocketTimeoutException || lowerMsg.contains("timed out")) {
             return "[" + stage + "] 等待手机响应超时 (" + detail + ")：TCP/TLS 已建立但手机未在超时时间内回复 HTTP；"
                 + "请确认当前 IP 就是 SSDP 发现的 vivo 设备（避免连接到旧 IP），手机已解锁、办公套件/互传已开启";
         }

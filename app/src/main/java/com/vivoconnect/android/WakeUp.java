@@ -9,6 +9,7 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -87,41 +88,41 @@ public final class WakeUp {
     }
 
     /**
-     * Send 3 rounds of M-SEARCH (unicast + multicast + broadcast + subnet broadcast) over ~5s
-     * while polling TCP :10380 every 300ms. Returns true as soon as :10380 opens.
+     * Repeatedly send M-SEARCH on unicast/multicast/broadcast targets while polling TCP :10380.
+     * The UDP socket is bound to the selected local LAN address so wake traffic follows wlan0.
      */
     public static boolean tryWake(String ip, String pcDeviceId, long timeoutMs, Log log) {
         byte[] payload = SsdpProtocol.buildSearchPacket(pcDeviceId).getBytes(StandardCharsets.UTF_8);
         List<String> targets = wakeTargets(ip);
+        String local = ProtocolUtil.selectLocalIpForTarget(ip);
         long deadline = System.currentTimeMillis() + timeoutMs;
         int sent = 0;
-        long[] rounds = {0L, 800L, 1700L, 3000L};
-        long start = System.currentTimeMillis();
-        try (DatagramSocket sock = new DatagramSocket()) {
+        int round = 0;
+        long nextSend = 0;
+        try (DatagramSocket sock = boundLanSocket(local)) {
             sock.setBroadcast(true);
-            for (int i = 0; i < rounds.length; i++) {
-                long due = start + rounds[i];
-                long wait = due - System.currentTimeMillis();
-                if (wait > 0) {
-                    try { Thread.sleep(Math.min(wait, 300)); } catch (InterruptedException e) { return false; }
-                }
-                if (System.currentTimeMillis() >= deadline) break;
-                for (String target : targets) {
-                    try {
-                        sock.send(new DatagramPacket(payload, payload.length,
-                            InetAddress.getByName(target), SsdpProtocol.MULTICAST_PORT));
-                        sent++;
-                    } catch (Exception e) {
-                        if (log != null) log.log("唤醒 M-SEARCH 发送失败 " + target + ": " + e.getClass().getSimpleName());
-                    }
-                }
-                TcpResult probe = probeTcp(ip, 10380, 300);
-                if (log != null) log.log("唤醒第 " + (i + 1) + " 轮：已发 " + sent + " 个 M-SEARCH 包（"
-                    + targets.size() + " 目标/轮），TCP :10380 " + probe);
-                if (probe.open) return true;
-            }
             while (System.currentTimeMillis() < deadline) {
+                long now = System.currentTimeMillis();
+                boolean sentRound = false;
+                if (now >= nextSend) {
+                    round++;
+                    sentRound = true;
+                    for (String target : targets) {
+                        try {
+                            sock.send(new DatagramPacket(payload, payload.length,
+                                InetAddress.getByName(target), SsdpProtocol.MULTICAST_PORT));
+                            sent++;
+                        } catch (Exception e) {
+                            if (log != null) log.log("唤醒 M-SEARCH 发送失败 " + target + ": " + e.getClass().getSimpleName());
+                        }
+                    }
+                    nextSend = now + 1000;
+                }
                 TcpResult probe = probeTcp(ip, 10380, 300);
+                if (log != null && sentRound) {
+                    log.log("唤醒第 " + round + " 轮：已发 " + sent + " 个 M-SEARCH 包（"
+                        + targets.size() + " 目标/轮），TCP :10380 " + probe);
+                }
                 if (probe.open) {
                     if (log != null) log.log("唤醒成功：TCP :10380 已打开（累计发送 " + sent + " 个 M-SEARCH）");
                     return true;
@@ -134,6 +135,14 @@ public final class WakeUp {
         TcpResult last = probeTcp(ip, 10380, 400);
         if (log != null) log.log("唤醒结束：累计发送 " + sent + " 个 M-SEARCH，TCP :10380 最终 " + last);
         return last.open;
+    }
+
+    private static DatagramSocket boundLanSocket(String localIp) throws SocketException {
+        try {
+            return new DatagramSocket(new InetSocketAddress(localIp, 0));
+        } catch (Exception ignored) {
+            return new DatagramSocket();
+        }
     }
 
     /** One bounded SSDP probe round, returning send/receive counts for diagnostics. */

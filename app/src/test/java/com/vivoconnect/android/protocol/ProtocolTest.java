@@ -399,6 +399,9 @@ public class ProtocolTest {
             .contains("休眠"));
         assertTrue(ProtocolUtil.explainConnectFailure("/version", new java.net.SocketTimeoutException("timed out"))
             .contains("响应超时"));
+        assertTrue(ProtocolUtil.explainConnectFailure("/version",
+                new java.net.SocketTimeoutException("failed to connect to /192.168.31.115 (port 10380)"))
+            .contains("TCP 连接超时"));
     }
 
     @Test public void wakeTargetsIncludeUnicastMulticastAndBroadcast() {

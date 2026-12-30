@@ -175,7 +175,8 @@ public final class SsdpDiscovery {
                             String key = d.ip + "|" + d.deviceId;
                             if (!found.containsKey(key)) {
                                 found.put(key, d);
-                                logIf(log, "发现设备: " + d.deviceName + " (" + d.ip + ", " + d.deviceType + ")");
+                                logIf(log, "发现设备: " + d.deviceName + " (" + d.ip + ", " + d.deviceType
+                                    + ", deviceId=" + d.deviceId + ", account=" + (d.account == null ? "" : d.account) + ")");
                             }
                         } catch (java.net.SocketTimeoutException ignored) {
                             // expected poll timeout

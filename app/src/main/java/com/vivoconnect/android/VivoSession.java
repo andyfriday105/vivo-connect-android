@@ -168,7 +168,7 @@ public final class VivoSession {
         WakeUp.TcpResult probe = WakeUp.probeTcp(ip, 10380, 600);
         boolean tcpOpen = probe.open;
         if (!probe.open) {
-            tcpOpen = WakeUp.tryWake(ip, pcDeviceId, 5200, this::log);
+            tcpOpen = WakeUp.tryWake(ip, pcDeviceId, 12000, this::log);
         } else {
             log("[1/6] TCP :10380 已开放 (" + probe + ")，跳过唤醒等待");
         }
