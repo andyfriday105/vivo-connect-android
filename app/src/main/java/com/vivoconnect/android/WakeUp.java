@@ -11,6 +11,8 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.security.cert.Certificate;
+import java.security.cert.X509Certificate;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -67,11 +69,49 @@ public final class WakeUp {
                 .createSocket(ip, port)) {
             s.setSoTimeout(timeoutMs);
             s.startHandshake();
+            javax.net.ssl.SSLSession session = s.getSession();
             return "TLS 握手成功 (" + (System.currentTimeMillis() - t0) + "ms, "
-                + s.getSession().getProtocol() + ", " + s.getSession().getCipherSuite() + ")";
+                + session.getProtocol() + ", " + session.getCipherSuite() + "；"
+                + describePeerCertificate(session) + ")";
         } catch (Exception e) {
             return "TLS 握手失败 (" + (System.currentTimeMillis() - t0) + "ms, "
                 + e.getClass().getSimpleName() + ": " + e.getMessage() + ")";
+        }
+    }
+
+    private static String describePeerCertificate(javax.net.ssl.SSLSession session) {
+        try {
+            Certificate[] chain = session.getPeerCertificates();
+            if (chain.length == 0) return "无对等证书";
+            X509Certificate cert = (X509Certificate) chain[0];
+            String subject = cert.getSubjectX500Principal().getName();
+            StringBuilder detail = new StringBuilder("证书主体=").append(subject);
+            String sans = subjectAltNames(cert);
+            if (!sans.isEmpty()) detail.append("；SAN=").append(sans);
+            String all = (subject + " " + sans).toLowerCase(Locale.ROOT);
+            if (!all.contains("vivo") && !all.contains("iqoo")) {
+                detail.append("；注意：证书主体/SAN 未见 vivo/iQOO 标识");
+            }
+            return detail.toString();
+        } catch (Exception e) {
+            return "证书信息不可用: " + e.getClass().getSimpleName();
+        }
+    }
+
+    private static String subjectAltNames(X509Certificate cert) {
+        try {
+            List<List<?>> names = cert.getSubjectAlternativeNames();
+            if (names == null || names.isEmpty()) return "";
+            StringBuilder sb = new StringBuilder();
+            for (List<?> name : names) {
+                if (name.size() >= 2 && name.get(1) != null) {
+                    if (sb.length() > 0) sb.append(',');
+                    sb.append(name.get(1));
+                }
+            }
+            return sb.toString();
+        } catch (Exception ignored) {
+            return "";
         }
     }
 
