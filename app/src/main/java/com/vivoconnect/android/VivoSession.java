@@ -388,21 +388,43 @@ public final class VivoSession {
         String primary = "127.0.0.1".equals(ip) ? "ws" : "wss";
         String mirrorScheme = null;
         IOException first = null;
-        for (String s : schemesFor(ip, primary, primary.equals("wss") ? "ws" : "wss")) {
-            try {
-                VivoWebSocket ws = openWs(s + "://" + ip + ":10381/mirror/screen",
-                    Collections.singletonList(HandshakeMessages.WS_SUBPROTOCOL),
-                    Collections.singletonMap("token", connectToken));
-                videoWs = ws;
-                mirrorScheme = s;
-                ws.sendText(MirrorProtocol.buildScreenStart(2, 2336, 60, privacyEnabled, "41"));
-                log("[6/6] /mirror/screen 已连接 (" + s + ")，已发送 SCREEN_START");
-                break;
-            } catch (IOException e) {
-                if (first == null) first = e;
-                log("[6/6] /mirror/screen " + s + " 失败: " + e.getClass().getSimpleName() + ": " + e.getMessage());
-                // Reference web-mirror.js: ECONNREFUSED should not be masked by a fallback retry.
-                if (e instanceof java.net.ConnectException) break;
+        // Real-device finding (vivo X50 / PD2001 / Android 13): after res_authrity auth=1 the
+        // phone starts :10381 with a short delay (sub-second to a few seconds). Reference
+        // web-mirror.js polls GET /QueryPortStatus?port=10381 before opening the mirror
+        // sockets; we retry the connect itself within a bounded budget (same semantics).
+        final int maxAttempts = 20;
+        for (int attempt = 1; videoWs == null && attempt <= maxAttempts; attempt++) {
+            for (String s : schemesFor(ip, primary, primary.equals("wss") ? "ws" : "wss")) {
+                try {
+                    VivoWebSocket ws = openWs(s + "://" + ip + ":10381/mirror/screen",
+                        Collections.singletonList(HandshakeMessages.WS_SUBPROTOCOL),
+                        Collections.singletonMap("token", connectToken));
+                    videoWs = ws;
+                    mirrorScheme = s;
+                    ws.sendText(MirrorProtocol.buildScreenStart(2, 2336, 60, privacyEnabled, "41"));
+                    log("[6/6] /mirror/screen 已连接 (" + s + ")，已发送 SCREEN_START");
+                    break;
+                } catch (IOException e) {
+                    if (first == null) first = e;
+                    if (attempt == 1 || attempt == maxAttempts) {
+                        log("[6/6] /mirror/screen " + s + " 失败: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+                    }
+                    // Reference web-mirror.js: ECONNREFUSED should not be masked by a fallback retry.
+                    if (e instanceof java.net.ConnectException) break;
+                }
+            }
+            if (videoWs != null || !(first instanceof java.net.ConnectException)) break;
+            if (attempt == 1 || attempt % 4 == 0) {
+                log("[6/6] 10381 尚未就绪（授权后手机端投屏服务有启动延迟），等待重试 "
+                    + attempt + "/" + maxAttempts);
+            }
+            if (attempt < maxAttempts) {
+                try {
+                    Thread.sleep(500);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
             }
         }
         if (videoWs == null) {
