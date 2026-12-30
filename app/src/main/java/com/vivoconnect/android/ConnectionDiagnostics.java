@@ -10,6 +10,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -41,6 +42,10 @@ public final class ConnectionDiagnostics {
         String localIp = ProtocolUtil.selectLocalIpForTarget(ip);
         String token = ProtocolUtil.generateConnectToken(localIp);
         log.log("目标 " + ip + "，本机所选 IP=" + localIp + "，token=" + token.substring(0, 8) + "…（已脱敏）");
+        String proxyHost = System.getProperty("http.proxyHost", "");
+        if (proxyHost != null && !proxyHost.isEmpty()) {
+            log.log("注意：系统 HTTP 代理=" + proxyHost + ":" + System.getProperty("http.proxyPort", ""));
+        }
 
         WakeUp.TcpResult t80 = WakeUp.probeTcp(ip, 10380, 2000);
         WakeUp.TcpResult t81 = WakeUp.probeTcp(ip, 10381, 2000);
@@ -65,6 +70,13 @@ public final class ConnectionDiagnostics {
             if (code != null) log.log("/version 业务码=" + code + "（" + ProtocolUtil.explainBusinessCode(code, "正常") + "）");
         } catch (Exception e) {
             log.log("POST /version (" + scheme + ") 失败: " + ProtocolUtil.explainConnectFailure("/version", e));
+            String alternate = "https".equals(scheme) ? "http" : "https";
+            try {
+                HttpResult r = post(ip, alternate, "/version", HandshakeMessages.commonHeaders(token), versionBody, 3000, 4000);
+                log.log("POST /version (" + alternate + ") HTTP " + r.status + " body=" + truncate(r.body, 220));
+            } catch (Exception fe) {
+                log.log("POST /version (" + alternate + ") 失败: " + ProtocolUtil.explainConnectFailure("/version", fe));
+            }
         }
 
         WakeUp.ssdpProbe(ip, pcDeviceId, 1200, log::log);
@@ -75,10 +87,13 @@ public final class ConnectionDiagnostics {
         log.log("===== 连接诊断结束 =====");
     }
 
+    private static final String USER_AGENT = "vivo-connect-android/0.1.2";
+
     private static HttpResult post(String ip, String scheme, String path, Map<String, String> headers,
                                    String body, int connectTimeout, int readTimeout) throws Exception {
         URL url = new URL(scheme + "://" + ip + ":10380" + path);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        // Bypass the device system proxy; raw TCP/TLS probes already do, HttpURLConnection otherwise honors it.
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
         if (conn instanceof javax.net.ssl.HttpsURLConnection) {
             javax.net.ssl.HttpsURLConnection https = (javax.net.ssl.HttpsURLConnection) conn;
             https.setSSLSocketFactory(TrustAllSsl.socketFactory());
@@ -92,6 +107,7 @@ public final class ConnectionDiagnostics {
         conn.setRequestProperty("Accept-Encoding", "identity");
         conn.setRequestProperty("Content-Type", "application/json");
         conn.setRequestProperty("Content-Length", String.valueOf(body.getBytes(StandardCharsets.UTF_8).length));
+        conn.setRequestProperty("User-Agent", USER_AGENT);
         for (Map.Entry<String, String> e : headers.entrySet()) conn.setRequestProperty(e.getKey(), e.getValue());
         try {
             try (OutputStream os = conn.getOutputStream()) {

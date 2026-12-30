@@ -270,7 +270,9 @@ public final class SsdpDiscovery {
                 String name = ni.getName().toLowerCase(Locale.ROOT);
                 if (name.contains("tun") || name.contains("rmnet") || name.contains("ccmn")
                     || name.contains("p2p") || name.contains("ppp") || name.startsWith("v4-")
-                    || name.contains("dummy") || name.contains("sit") || name.contains("gre")) continue;
+                    || name.contains("dummy") || name.contains("sit") || name.contains("gre")
+                    || name.startsWith("br") || name.startsWith("veth") || name.startsWith("docker")
+                    || name.startsWith("ds-") || name.contains("bridge")) continue;
                 if (firstIpv4(ni) == null) continue;
                 out.add(ni);
             }

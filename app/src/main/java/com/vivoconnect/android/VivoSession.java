@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -234,17 +235,19 @@ public final class VivoSession {
                 return post(ip, primary, "/version", HandshakeMessages.commonHeaders(connectToken), body, 5000, 5000);
             } catch (IOException e) {
                 last = e;
-                log("[3/6] /version 第 " + attempt + "/3 次失败: " + ProtocolUtil.explainConnectFailure("/version", e));
-                if (ProtocolUtil.isTlsFallbackError(e)) {
-                    try {
-                        HttpResult fallback = post(ip, alternate, "/version",
-                            HandshakeMessages.commonHeaders(connectToken), body, 5000, 5000);
-                        log("[3/6] TLS 类错误，降级 " + alternate.toUpperCase(Locale.ROOT) + " 成功");
-                        return fallback;
-                    } catch (IOException fe) {
-                        log("[3/6] " + alternate.toUpperCase(Locale.ROOT) + " 降级失败: "
-                            + fe.getClass().getSimpleName() + ": " + fe.getMessage());
-                    }
+                log("[3/6] /version 第 " + attempt + "/3 次 (" + primary.toUpperCase(Locale.ROOT) + ") 失败: "
+                    + ProtocolUtil.explainConnectFailure("/version", e));
+                // Also fall back to plain HTTP on read timeouts/reset, not only TLS handshake errors:
+                // a TLS listener that never answers the HTTP request leaves the primary scheme hanging.
+                try {
+                    HttpResult fallback = post(ip, alternate, "/version",
+                        HandshakeMessages.commonHeaders(connectToken), body, 5000, 5000);
+                    log("[3/6] " + alternate.toUpperCase(Locale.ROOT) + " 降级成功");
+                    return fallback;
+                } catch (IOException fe) {
+                    last = fe;
+                    log("[3/6] " + alternate.toUpperCase(Locale.ROOT) + " 降级失败: "
+                        + fe.getClass().getSimpleName() + ": " + fe.getMessage());
                 }
                 if (attempt < 3) {
                     try { Thread.sleep(1200); } catch (InterruptedException ie) { throw new IOException("连接被取消", ie); }
@@ -257,10 +260,14 @@ public final class VivoSession {
         throw new IOException("[3/6] /version 三次尝试均失败: " + ProtocolUtil.explainConnectFailure("/version", last));
     }
 
+    private static final String USER_AGENT = "vivo-connect-android/0.1.2";
+
     private static HttpResult post(String ip, String scheme, String path, Map<String, String> headers,
                                    String body, int connectTimeout, int readTimeout) throws IOException {
         URL url = new URL(scheme + "://" + ip + ":10380" + path);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        // Bypass the device's system Wi-Fi/VPN proxy: raw socket probes do, but HttpURLConnection
+        // otherwise honors it and a proxy can hang the POST after TCP/TLS have already succeeded.
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
         if (conn instanceof javax.net.ssl.HttpsURLConnection) {
             javax.net.ssl.HttpsURLConnection https = (javax.net.ssl.HttpsURLConnection) conn;
             https.setSSLSocketFactory(TrustAllSsl.socketFactory());
@@ -275,6 +282,7 @@ public final class VivoSession {
         conn.setRequestProperty("Accept-Encoding", "identity");
         conn.setRequestProperty("Content-Type", "application/json");
         conn.setRequestProperty("Content-Length", String.valueOf(bytes.length));
+        conn.setRequestProperty("User-Agent", USER_AGENT);
         for (Map.Entry<String, String> e : headers.entrySet()) conn.setRequestProperty(e.getKey(), e.getValue());
         try {
             try (OutputStream os = conn.getOutputStream()) {

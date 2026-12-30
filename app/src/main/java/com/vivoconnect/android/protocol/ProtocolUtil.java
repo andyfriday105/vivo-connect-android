@@ -166,7 +166,9 @@ public final class ProtocolUtil {
         if (!isValidIpv4(ip)) return true;
         String n = iface == null ? "" : iface.toLowerCase(Locale.ROOT);
         if (n.contains("rmnet") || n.contains("ccmn") || n.contains("p2p")
-            || n.contains("tun") || n.contains("ppp") || n.contains("sit") || n.contains("gre")) {
+            || n.contains("tun") || n.contains("ppp") || n.contains("sit") || n.contains("gre")
+            || n.startsWith("br") || n.startsWith("veth") || n.startsWith("docker")
+            || n.startsWith("ds-") || n.contains("bridge")) {
             return true;
         }
         String[] p = ip.split("\\.");
