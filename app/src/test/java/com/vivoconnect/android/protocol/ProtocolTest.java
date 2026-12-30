@@ -318,7 +318,8 @@ public class ProtocolTest {
         String cid = ProtocolUtil.generateConnectionId(1767000000000L);
         assertTrue(cid.matches("[A-Za-z0-9]{4}_1767000000000"));
         String body = HandshakeMessages.buildVersionBody(
-            deviceId, cid, "TOK", HandshakeMessages.PC_OS_TYPE, "14", 1767000000000L);
+            deviceId, cid, "TOK", HandshakeMessages.PC_OS_TYPE,
+            HandshakeMessages.PC_OS_VERSION_DESKTOP, 1767000000000L);
         Map<String, Object> m = Json.parseObject(body);
         assertEquals(cid, Json.str(m, "connectionId"));
         assertEquals(deviceId, Json.str(m, "pcDeviceId"));
