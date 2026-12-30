@@ -398,7 +398,7 @@ public class ProtocolTest {
         assertTrue(ProtocolUtil.explainConnectFailure("/version", new java.net.ConnectException("Connection refused"))
             .contains("休眠"));
         assertTrue(ProtocolUtil.explainConnectFailure("/version", new java.net.SocketTimeoutException("timed out"))
-            .contains("AP 隔离"));
+            .contains("响应超时"));
     }
 
     @Test public void wakeTargetsIncludeUnicastMulticastAndBroadcast() {
