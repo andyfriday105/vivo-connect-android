@@ -131,7 +131,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
         });
 
-        appendLog("vivo 投屏控制 v0.1.6（非官方）。仅支持局域网直连；首次使用需同 Wi-Fi 并在 vivo 手机上允许授权。");
+        appendLog("vivo 投屏控制 v0.1.7（非官方）。仅支持局域网直连；首次使用需同 Wi-Fi 并在 vivo 手机上允许授权。");
         appendLog("本机标识 pcDeviceId=" + pcDeviceId + "（SSDP 与握手共用）");
         appendLog("安全提示：TLS 自签跳过校验且允许明文，请仅在可信局域网使用。");
 
@@ -471,7 +471,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void shareLogs() {
         Intent intent = new Intent(Intent.ACTION_SEND);
         intent.setType("text/plain");
-        intent.putExtra(Intent.EXTRA_SUBJECT, "vivo-connect-android 连接诊断日志 v0.1.6");
+        intent.putExtra(Intent.EXTRA_SUBJECT, "vivo-connect-android 连接诊断日志 v0.1.7");
         intent.putExtra(Intent.EXTRA_TEXT, logBuffer.toString());
         try {
             startActivity(Intent.createChooser(intent, "分享连接诊断日志"));

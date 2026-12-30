@@ -227,8 +227,8 @@ public final class WakeUp {
 
     public static String formatFailureHint(TcpResult tcp10380) {
         if ("REFUSED".equals(tcp10380.status)) {
-            return "TCP 10380 被拒绝：手机端 :10380 服务处于休眠或未开启办公套件/互传。"
-                + "请先在 vivo 手机打开「办公套件」并点「连接电脑」，唤醒服务后再试。";
+            return "TCP 10380 被拒绝：官方 ES-SSDP 设备的 :10380 由电脑端 vivoesService 的 connectSSDP 原生流程拉起；"
+                + "本 APK 的原始 M-SEARCH 不能替代该唤醒。请先让电脑端/手机办公套件保持服务活动，再立即用同一 IP 在 APK 重试。";
         }
         if ("TIMEOUT".equals(tcp10380.status)) {
             return "TCP 10380 超时：两端可能不在同一 Wi-Fi、路由器开启了 AP 隔离或 IP 填错。"
