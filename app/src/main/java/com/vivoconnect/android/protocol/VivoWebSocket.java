@@ -211,13 +211,14 @@ public final class VivoWebSocket {
         }
         try {
             s.connect(new InetSocketAddress(host, port), connectTimeoutMs);
+            // Bound the TLS handshake / HTTP upgrade too, not only the TCP connect.
+            s.setSoTimeout(connectTimeoutMs);
             if (s instanceof javax.net.ssl.SSLSocket) {
                 javax.net.ssl.SSLSocket ssl = (javax.net.ssl.SSLSocket) s;
                 // Endpoint identification is disabled by TrustAllSsl.socketFactory()
                 // because vivo's LAN certificate is self-signed with a non-matching CN.
                 ssl.startHandshake();
             }
-            s.setSoTimeout(connectTimeoutMs);
             InputStream in = s.getInputStream();
             OutputStream output = s.getOutputStream();
 
@@ -300,15 +301,24 @@ public final class VivoWebSocket {
 
     public void close() {
         if (!open) return;
-        open = false;
+        boolean mainThread;
         try {
-            send(OP_CLOSE, new byte[0]);
-        } catch (IOException ignored) {
-            // socket may already be broken
+            mainThread = android.os.Looper.myLooper() != null
+                && android.os.Looper.myLooper() == android.os.Looper.getMainLooper();
+        } catch (Throwable t) {
+            mainThread = false;
         }
+        if (!mainThread) {
+            try {
+                send(OP_CLOSE, new byte[0]);
+            } catch (Exception ignored) {
+                // socket may already be broken
+            }
+        }
+        open = false;
         Socket s = socket;
         if (s != null) {
-            try { s.close(); } catch (IOException ignored) {}
+            try { s.close(); } catch (Exception ignored) {}
         }
         listener.onClosed("主动断开");
     }

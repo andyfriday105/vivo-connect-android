@@ -11,6 +11,7 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * H.264 / H.265 Annex-B -> MediaCodec -> SurfaceView decoder.
@@ -27,7 +28,7 @@ public final class MirrorDecoder {
         void onNeedKeyFrame();
     }
 
-    private final Surface surface;
+    private volatile Surface surface;
     private final Callback callback;
     private final LinkedBlockingQueue<byte[]> queue = new LinkedBlockingQueue<>(16);
     private volatile boolean running;
@@ -42,7 +43,6 @@ public final class MirrorDecoder {
     private byte[] cachedSps;
     private byte[] cachedPps;
     private byte[] cachedVps;
-    private byte[] currentCsd0;
 
     public MirrorDecoder(Surface surface, Callback callback) {
         this.surface = surface;
@@ -54,6 +54,24 @@ public final class MirrorDecoder {
             this.videoWidth = w;
             this.videoHeight = h;
         }
+    }
+
+    /** Replace the target surface after rotation / full-screen transition and reconfigure codec. */
+    public void replaceSurface(Surface newSurface) {
+        if (newSurface == null) return;
+        if (surface == newSurface) return;
+        surface = newSurface;
+        releaseCodec();
+        waitingForKeyFrame = true;
+        callback.onLog("目标 Surface 已更换，等待下一个关键帧重建解码器");
+    }
+
+    /** Surface destroyed (rotation / leaving full-screen): stop outputting to the stale surface. */
+    public void detachSurface() {
+        surface = null;
+        releaseCodec();
+        waitingForKeyFrame = true;
+        callback.onLog("目标 Surface 已销毁，解码器已暂停并等待重建");
     }
 
     public int getVideoWidth() { return videoWidth; }
@@ -105,9 +123,16 @@ public final class MirrorDecoder {
                     continue;
                 }
                 cacheConfig(info);
+                if (surface == null) {
+                    // No valid Surface yet (rotating / entering full-screen); wait for replaceSurface.
+                    waitingForKeyFrame = true;
+                    continue;
+                }
                 boolean configChanged = ensureConfigured(info);
                 if (codec == null) continue;
-                if (configChanged || info.hasIdr) waitingForKeyFrame = false;
+                // A freshly (re)configured MediaCodec still needs an IDR picture; only
+                // an actual IDR frame clears the waiting flag.
+                if (info.hasIdr) waitingForKeyFrame = false;
                 if (waitingForKeyFrame) {
                     long now = System.currentTimeMillis();
                     if (now - lastKeyFrameRequestAt >= KEYFRAME_RETRY_MS) {
@@ -173,6 +198,8 @@ public final class MirrorDecoder {
             return false;
         }
     }
+
+    private byte[] currentCsd0;
 
     private byte[] injectCachedConfig(byte[] annexB, MirrorProtocol.NaluInfo info) {
         if (!info.hasIdr) return annexB;

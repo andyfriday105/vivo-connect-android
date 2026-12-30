@@ -4,6 +4,7 @@ import org.junit.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -45,6 +46,9 @@ public class ProtocolTest {
         assertFalse(ProtocolUtil.isValidIpv4("vivo.local"));
         assertEquals("192.168.6.215", ProtocolUtil.cleanIp("192.168.6.215,"));
         assertEquals("10.0.0.2", ProtocolUtil.cleanIp("http://10.0.0.2:10380/"));
+        assertEquals("192.168.1.5", ProtocolUtil.cleanIp("192。168。1。5，"));
+        assertEquals("192.168.1.5", ProtocolUtil.cleanIp("１９２．１６８．１．５"));
+        assertEquals("192.168.1.5", ProtocolUtil.cleanIp(" 192，168，1，5; "));
     }
 
     @Test public void businessErrorHints() {
@@ -65,15 +69,22 @@ public class ProtocolTest {
     }
 
     @Test public void baseInfoBodyAndHeaders() {
-        String body = HandshakeMessages.buildBaseInfoBody("my-phone", "PCID", "BLEID", "", "TOK", 2);
+        String body = HandshakeMessages.buildBaseInfoBody("my-phone", "PCID", "BLEID", "", "TOK", "1");
         Map<String, Object> m = Json.parseObject(body);
         assertEquals("my-phone", Json.str(m, "pc_name"));
         assertEquals("BLEID", Json.str(m, "pcBleId"));
         assertEquals(false, m.get("isLogin"));
         assertEquals("TOK", Json.str(m, "token"));
+        assertEquals("1", Json.str(m, "pcSystemType")); // string, not int
+        assertTrue(m.get("pcSystemType") instanceof String);
         Map<String, String> h = HandshakeMessages.commonHeaders("TOK");
         assertEquals("TOK", h.get("newToken"));
         assertEquals("1", h.get("X-ES-HTTP-VERSION"));
+        assertEquals("7.0.6", h.get("version"));
+        Map<String, String> bh = HandshakeMessages.baseInfoHeaders("TOK");
+        assertEquals("TOK", bh.get("newToken"));
+        assertEquals("1", bh.get("X-ES-HTTP-VERSION"));
+        assertFalse(bh.containsKey("version")); // /base-info has no version header
         assertEquals("{\"state\":\"normal\"}", HandshakeMessages.heartbeatJson());
     }
 
@@ -293,5 +304,108 @@ public class ProtocolTest {
         assertEquals("中文\"\\", Json.str(m, "a"));
         assertEquals(42, Json.num(m, "b", -1));
         assertEquals(Boolean.TRUE, m.get("c"));
+    }
+
+    // ------------------------------------------------------------------
+    // v0.1.1 new tests: handshake format, local IP selection, letterbox, wake
+    // ------------------------------------------------------------------
+
+    @Test public void handshakeConnectionIdAndDeviceIdFormat() {
+        String deviceId = ProtocolUtil.buildPcDeviceId("android-id-001");
+        assertEquals(16, deviceId.length());
+        assertTrue(deviceId.matches("[0-9a-f]{16}"));
+        assertEquals(deviceId, ProtocolUtil.buildPcDeviceId("android-id-001")); // stable
+        String cid = ProtocolUtil.generateConnectionId(1767000000000L);
+        assertTrue(cid.matches("[A-Za-z0-9]{4}_1767000000000"));
+        String body = HandshakeMessages.buildVersionBody(
+            deviceId, cid, "TOK", "android", "14", 1767000000000L);
+        Map<String, Object> m = Json.parseObject(body);
+        assertEquals(cid, Json.str(m, "connectionId"));
+        assertEquals(deviceId, Json.str(m, "pcDeviceId"));
+        assertEquals("android", Json.str(m, "pcOsType"));
+        assertEquals("14", Json.str(m, "pcOsVersion"));
+        // SSDP and handshake share the exact same pcDeviceId
+        assertTrue(SsdpProtocol.buildSearchPacket(deviceId).contains("deviceId:" + deviceId));
+    }
+
+    @Test public void selectLocalIpPrefersSameSubnetAndExcludesCgnatVpn() {
+        List<ProtocolUtil.IpCandidate> cands = Arrays.asList(
+            new ProtocolUtil.IpCandidate("100.127.89.54", "tun1", true),
+            new ProtocolUtil.IpCandidate("198.18.0.7", "tun0", true),
+            new ProtocolUtil.IpCandidate("10.99.0.5", "rmnet_data0", false),
+            new ProtocolUtil.IpCandidate("192.168.1.20", "wlan0", false),
+            new ProtocolUtil.IpCandidate("192.168.2.30", "wlan0", false),
+            new ProtocolUtil.IpCandidate("172.16.8.9", "eth0", false)
+        );
+        assertEquals("192.168.1.20", ProtocolUtil.selectLocalIpForTarget("192.168.1.42", cands));
+        assertEquals("172.16.8.9", ProtocolUtil.selectLocalIpForTarget("172.16.0.9", cands));
+        assertEquals("127.0.0.1", ProtocolUtil.selectLocalIpForTarget("192.168.1.42", Collections.emptyList()));
+        assertTrue(ProtocolUtil.isBlockedLocalIp("100.64.0.1", "wlan0"));
+        assertTrue(ProtocolUtil.isBlockedLocalIp("10.1.2.3", "rmnet_data1"));
+        assertFalse(ProtocolUtil.isBlockedLocalIp("10.51.249.214", "eth0"));
+        assertEquals("192.168.1.255", ProtocolUtil.subnetBroadcast("192.168.1.20", "192.168.1.42"));
+        assertEquals("255.255.255.255", ProtocolUtil.subnetBroadcast("10.0.0.5", "192.168.1.42"));
+    }
+
+    @Test public void mirrorDisplayLetterboxPortraitAndLandscape() {
+        // portrait phone video 720x1280 on 1080x2400 full screen => 1080x1920 centered, top/bottom 240
+        int[] r = MirrorDisplay.fitRect(1080, 2400, 720, 1280);
+        assertArrayEquals(new int[]{0, 240, 1080, 1920}, r);
+        double[] inside = MirrorDisplay.toSourceCoords(540, 240, 1080, 2400, 720, 1280);
+        assertNotNull(inside);
+        assertEquals(0.5, inside[0], 0.0001);
+        assertEquals(0.0, inside[1], 0.0001);
+        assertNull(MirrorDisplay.toSourceCoords(540, 100, 1080, 2400, 720, 1280));  // top letterbox
+        assertNull(MirrorDisplay.toSourceCoords(540, 2300, 1080, 2400, 720, 1280)); // bottom letterbox
+        // landscape video 1280x720 on 1080x2400 => 1080x608 centered vertically, top=896
+        int[] land = MirrorDisplay.fitRect(1080, 2400, 1280, 720);
+        assertEquals(1080, land[2]);
+        assertEquals(608, land[3]);
+        assertEquals(896, land[1]);
+        double[] landCenter = MirrorDisplay.toSourceCoords(land[0] + land[2] / 2.0, land[1] + land[3] / 2.0,
+            1080, 2400, 1280, 720);
+        assertNotNull(landCenter);
+        assertEquals(0.5, landCenter[0], 0.01);
+        assertEquals(0.5, landCenter[1], 0.01);
+        assertNull(MirrorDisplay.toSourceCoords(10, 10, 1080, 2400, 1280, 720));
+    }
+
+    @Test public void letterboxTouchMapsToDeviceCoordinates() {
+        double[] rel = MirrorDisplay.toSourceCoords(540, 1200, 1080, 2400, 720, 1280);
+        assertNotNull(rel);
+        int[] p = MirrorProtocol.mapToDeviceCoords(rel[0], rel[1],
+            720, 1280, 1260, 2800, MirrorProtocol.ORI_DEFAULT);
+        assertArrayEquals(new int[]{630, 1400, 1260, 2800}, p);
+    }
+
+    @Test public void ssdpResponseParsingWithCompatGsonStr() {
+        String resp = "RESPONSE * HTTP/1.1\r\nNT:vivo_connect\r\n"
+            + "COMPATGSONSTR:{\"deviceId\":\"dev-9\",\"deviceName\":\"vivo X300\",\"deviceType\":1,\"account\":\"a@b\"}\r\n\r\n";
+        SsdpProtocol.Device d = SsdpProtocol.parsePacket(resp, "192.168.1.77");
+        assertNotNull(d);
+        assertEquals("192.168.1.77", d.ip);
+        assertEquals("dev-9", d.deviceId);
+        assertEquals("vivo X300", d.deviceName);
+        assertEquals("phone", d.deviceType);
+        assertEquals("a@b", d.account);
+    }
+
+    @Test public void tlsFallbackClassification() {
+        assertTrue(ProtocolUtil.isTlsFallbackError(new javax.net.ssl.SSLHandshakeException("bad certificate")));
+        assertTrue(ProtocolUtil.isTlsFallbackError("WRONG_VERSION_NUMBER"));
+        assertFalse(ProtocolUtil.isTlsFallbackError(new java.net.ConnectException("Connection refused")));
+        assertFalse(ProtocolUtil.isTlsFallbackError(new java.net.SocketTimeoutException("timed out")));
+        assertTrue(ProtocolUtil.explainConnectFailure("/version", new java.net.ConnectException("Connection refused"))
+            .contains("休眠"));
+        assertTrue(ProtocolUtil.explainConnectFailure("/version", new java.net.SocketTimeoutException("timed out"))
+            .contains("AP 隔离"));
+    }
+
+    @Test public void wakeTargetsIncludeUnicastMulticastAndBroadcast() {
+        List<String> targets = com.vivoconnect.android.WakeUp.wakeTargets("192.168.1.42");
+        assertTrue(targets.contains("192.168.1.42"));
+        assertTrue(targets.contains(SsdpProtocol.MULTICAST_ADDR));
+        assertTrue(targets.contains("255.255.255.255"));
+        assertTrue(targets.size() >= 3);
     }
 }

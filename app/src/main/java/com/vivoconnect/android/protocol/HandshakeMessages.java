@@ -14,12 +14,24 @@ public final class HandshakeMessages {
     public static final int PC_SUITE_VERSION_CODE = 70007;
     public static final String WS_SUBPROTOCOL = "v1.hc.vivo.com.cn";
     public static final String HTTP_VERSION_HEADER = "X-ES-HTTP-VERSION";
+    /** Reference: '1' for non-macOS (win32/linux), '2' for darwin. Android uses '1'. */
+    public static final String PC_SYSTEM_TYPE_ANDROID = "1";
 
     private HandshakeMessages() {}
 
+    /** Headers for POST /version (vivo-connector.js:586-590). */
     public static Map<String, String> commonHeaders(String connectToken) {
         Map<String, String> h = new LinkedHashMap<>();
         h.put("version", SUITE_VERSION);
+        h.put("newToken", connectToken);
+        h.put(HTTP_VERSION_HEADER, "1");
+        h.put("Connection", "keep-alive");
+        return h;
+    }
+
+    /** Headers for POST /base-info: no `version` header (vivo-connector.js:687-692). */
+    public static Map<String, String> baseInfoHeaders(String connectToken) {
+        Map<String, String> h = new LinkedHashMap<>();
         h.put("newToken", connectToken);
         h.put(HTTP_VERSION_HEADER, "1");
         h.put("Connection", "keep-alive");
@@ -44,7 +56,7 @@ public final class HandshakeMessages {
     }
 
     public static String buildBaseInfoBody(String pcName, String pcDeviceId, String pcBleId,
-                                           String openid, String token, int pcSystemType) {
+                                           String openid, String token, String pcSystemType) {
         boolean isLogin = openid != null && !openid.isEmpty();
         return Json.obj(
             "pc_name", pcName,

@@ -29,6 +29,21 @@ public final class ProtocolUtil {
 
     private ProtocolUtil() {}
 
+    /** A local IPv4 address plus its interface name, used for token/IP selection. */
+    public static final class IpCandidate {
+        public final String ip;
+        public final String iface;
+        public final boolean virtual;
+
+        public IpCandidate(String ip, String iface, boolean virtual) {
+            this.ip = ip;
+            this.iface = iface == null ? "" : iface;
+            this.virtual = virtual;
+        }
+
+        @Override public String toString() { return iface + ":" + ip; }
+    }
+
     public static String randomAlnum(int len) {
         StringBuilder sb = new StringBuilder(len);
         for (int i = 0; i < len; i++) sb.append(ALNUM.charAt(RNG.nextInt(ALNUM.length())));
@@ -49,6 +64,24 @@ public final class ProtocolUtil {
     }
 
     /**
+     * Android-side equivalent of the reference fallback pcDeviceId (16 lowercase hex chars).
+     * Must be identical for the SSDP deviceId header and the /version + /base-info body.
+     */
+    public static String buildPcDeviceId(String androidId) {
+        return sha256Hex("vivo-connect-android:" + (androidId == null ? "unknown" : androidId))
+            .substring(0, 16);
+    }
+
+    /** Reference connectionId format: `${randomAlnum(4)}_${timestamp}` (vivo-connector.js:382). */
+    public static String generateConnectionId() {
+        return generateConnectionId(System.currentTimeMillis());
+    }
+
+    public static String generateConnectionId(long timestampMs) {
+        return randomAlnum(4) + "_" + timestampMs;
+    }
+
+    /**
      * Reference formula (src/vivo-connector.js: generateToken):
      * connectToken = SHA256(pcIp[0] + randomStr(4)) — lowercase 64-char hex.
      */
@@ -61,29 +94,6 @@ public final class ProtocolUtil {
 
     public static String generateConnectToken(String localIp) {
         return computeConnectToken(localIp, randomAlnum(4));
-    }
-
-    /** Active non-internal IPv4 addresses, LAN first (skip link-local and 198.18.* TUN). */
-    public static List<String> getLocalIpv4s() {
-        List<String> out = new ArrayList<>();
-        try {
-            for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                if (!ni.isUp() || ni.isLoopback() || ni.isVirtual()) continue;
-                for (InetAddress addr : Collections.list(ni.getInetAddresses())) {
-                    if (addr instanceof Inet4Address && !addr.isLoopbackAddress() && !addr.isLinkLocalAddress()) {
-                        String ip = addr.getHostAddress();
-                        if (!ip.startsWith("198.18.")) out.add(ip);
-                    }
-                }
-            }
-        } catch (Exception ignored) { /* best effort */ }
-        Collections.sort(out);
-        return out;
-    }
-
-    public static String firstLocalIp() {
-        List<String> ips = getLocalIpv4s();
-        return ips.isEmpty() ? "127.0.0.1" : ips.get(0);
     }
 
     /** Map a numeric vivo business code to a Chinese, user-actionable hint. */
@@ -109,15 +119,178 @@ public final class ProtocolUtil {
         return true;
     }
 
-    public static String cleanIp(String raw) {
+    /** Full-width ASCII + common Chinese punctuation -> half-width ASCII. */
+    public static String normalizeFullWidth(String raw) {
         if (raw == null) return "";
-        String s = raw.trim().replace(",", "").replace(" ", "");
-        if (s.startsWith("http://")) s = s.substring(7);
-        if (s.startsWith("https://")) s = s.substring(8);
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '\u3000') {
+                sb.append(' ');
+            } else if (c == '\u3002' || c == '\uff0e' || c == '\uFF61') {
+                sb.append('.');
+            } else if (c == '\uff0c' || c == '\uff64') {
+                sb.append(',');
+            } else if (c == '\uff1a') {
+                sb.append(':');
+            } else if (c == '\uff1b') {
+                sb.append(';');
+            } else if (c == '\uff0f') {
+                sb.append('/');
+            } else if (c >= '\uff01' && c <= '\uff5e') {
+                sb.append((char) (c - 0xfee0));
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    /** Clean pasted IP: full-width chars, Chinese punctuation, trailing comma, URL scheme, path and port. */
+    public static String cleanIp(String raw) {
+        String s = normalizeFullWidth(raw).trim()
+            .replace(",", ".").replace(";", "").replace(" ", "")
+            .replace("\t", "").replace("\n", "");
+        if (s.toLowerCase(Locale.ROOT).startsWith("http://")) s = s.substring(7);
+        if (s.toLowerCase(Locale.ROOT).startsWith("https://")) s = s.substring(8);
         int slash = s.indexOf('/');
         if (slash > 0) s = s.substring(0, slash);
         int colon = s.indexOf(':');
         if (colon > 0) s = s.substring(0, colon);
+        while (s.endsWith(".")) s = s.substring(0, s.length() - 1);
         return s.toLowerCase(Locale.ROOT);
+    }
+
+    /** Exclude CGNAT (100.64/10), benchmark TUN (198.18/15), link-local and bad interface names. */
+    public static boolean isBlockedLocalIp(String ip, String iface) {
+        if (!isValidIpv4(ip)) return true;
+        String n = iface == null ? "" : iface.toLowerCase(Locale.ROOT);
+        if (n.contains("rmnet") || n.contains("ccmn") || n.contains("p2p")
+            || n.contains("tun") || n.contains("ppp") || n.contains("sit") || n.contains("gre")) {
+            return true;
+        }
+        String[] p = ip.split("\\.");
+        int a = Integer.parseInt(p[0]);
+        int b = Integer.parseInt(p[1]);
+        if (a == 100 && b >= 64 && b <= 127) return true;   // 100.64.0.0/10 CGNAT (Tailscale)
+        if (a == 198 && (b == 18 || b == 19)) return true;  // 198.18.0.0/15 benchmark TUN
+        if (a == 169 && b == 254) return true;              // link-local
+        if (a == 127) return true;                          // loopback
+        return false;
+    }
+
+    /** Enumerate preferrable local IPv4 candidates (Wi-Fi / Ethernet before VPN / cellular). */
+    public static List<IpCandidate> getLocalIpCandidates() {
+        List<IpCandidate> out = new ArrayList<>();
+        try {
+            for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                for (InetAddress addr : Collections.list(ni.getInetAddresses())) {
+                    if (addr instanceof Inet4Address && !addr.isLoopbackAddress() && !addr.isLinkLocalAddress()) {
+                        String ip = addr.getHostAddress();
+                        if (!isBlockedLocalIp(ip, ni.getName())) {
+                            out.add(new IpCandidate(ip, ni.getName(), ni.isVirtual()));
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) { /* best effort */ }
+        Collections.sort(out, (x, y) -> x.ip.compareTo(y.ip));
+        return out;
+    }
+
+    /** Active non-internal IPv4 addresses (legacy helper; now excludes CGNAT/TUN/cellular). */
+    public static List<String> getLocalIpv4s() {
+        List<String> out = new ArrayList<>();
+        for (IpCandidate c : getLocalIpCandidates()) out.add(c.ip);
+        return out;
+    }
+
+    public static String firstLocalIp() {
+        List<String> ips = getLocalIpv4s();
+        return ips.isEmpty() ? "127.0.0.1" : ips.get(0);
+    }
+
+    /**
+     * Choose the local IP for connectToken: same /24 (or /16) as the target first,
+     * then Wi-Fi/Ethernet interfaces, excluding CGNAT / TUN / cellular addresses.
+     */
+    public static String selectLocalIpForTarget(String targetIp) {
+        return selectLocalIpForTarget(targetIp, getLocalIpCandidates());
+    }
+
+    /** Pure selection logic (unit-testable without real network interfaces). */
+    public static String selectLocalIpForTarget(String targetIp, List<IpCandidate> candidates) {
+        if (candidates == null || candidates.isEmpty()) return "127.0.0.1";
+        String target = cleanIp(targetIp);
+        int best = Integer.MIN_VALUE;
+        String chosen = null;
+        for (IpCandidate c : candidates) {
+            if (c == null || c.ip == null || isBlockedLocalIp(c.ip, c.iface)) continue;
+            int score = 0;
+            if (isValidIpv4(target)) {
+                String[] t = target.split("\\.");
+                String[] l = c.ip.split("\\.");
+                if (t[0].equals(l[0]) && t[1].equals(l[1]) && t[2].equals(l[2])) score += 1000;
+                else if (t[0].equals(l[0]) && t[1].equals(l[1])) score += 400;
+            }
+            String n = c.iface.toLowerCase(Locale.ROOT);
+            if (n.startsWith("wlan") || n.startsWith("eth")) score += 200;
+            if (!c.virtual) score += 50;
+            if (score > best) {
+                best = score;
+                chosen = c.ip;
+            }
+        }
+        return chosen == null ? "127.0.0.1" : chosen;
+    }
+
+    /** Subnet broadcast address for a target/local pair (assuming /24, else /16). */
+    public static String subnetBroadcast(String localIp, String targetIp) {
+        if (!isValidIpv4(targetIp)) return "255.255.255.255";
+        String[] t = targetIp.split("\\.");
+        String[] l = isValidIpv4(localIp) ? localIp.split("\\.") : null;
+        if (l != null && l[0].equals(t[0]) && l[1].equals(t[1]) && l[2].equals(t[2])) {
+            return t[0] + "." + t[1] + "." + t[2] + ".255";
+        }
+        if (l != null && l[0].equals(t[0]) && l[1].equals(t[1])) {
+            return t[0] + "." + t[1] + ".255.255";
+        }
+        return "255.255.255.255";
+    }
+
+    /** Reference isTlsFallbackError: only TLS/protocol errors allow HTTPS -> HTTP fallback. */
+    public static boolean isTlsFallbackError(Throwable e) {
+        if (e == null) return false;
+        String name = e.getClass().getName();
+        String msg = String.valueOf(e.getMessage());
+        if (name.contains("SSL") || name.contains("Certificate")) return true;
+        return isTlsFallbackError(msg);
+    }
+
+    public static boolean isTlsFallbackError(String msg) {
+        if (msg == null) return false;
+        return msg.matches("(?i).*(WRONG_VERSION_NUMBER|EPROTO|ECONNRESET|ERR_SSL|SSL|TLS|"
+            + "Unrecognized SSL|socket hang up|packet length too long|Certificate|handshake).*");
+    }
+
+    /** Human-readable, stage-specific diagnosis of a socket / TLS failure. */
+    public static String explainConnectFailure(String stage, Throwable e) {
+        String name = e == null ? "unknown" : e.getClass().getSimpleName();
+        String msg = e == null ? "" : e.getMessage() == null ? "" : e.getMessage();
+        String detail = name + (msg.isEmpty() ? "" : ": " + msg);
+        if (e instanceof java.net.ConnectException || msg.toLowerCase(Locale.ROOT).contains("refused")) {
+            return "[" + stage + "] TCP 连接被拒绝 (" + detail + ")：目标 :10380 服务处于休眠或未开启，"
+                + "请先在 vivo 手机打开「办公套件/互传」并允许局域网连接，再点连接；"
+                + "或在 vivo 办公套件连接页发起连接以唤醒 10380";
+        }
+        if (e instanceof java.net.SocketTimeoutException || msg.toLowerCase(Locale.ROOT).contains("timed out")) {
+            return "[" + stage + "] TCP 连接超时 (" + detail + ")：两端可能不在同一 Wi-Fi、路由器开启了 AP 隔离、"
+                + "或输入的 IP 有误（请以 vivo 设置 → WLAN 显示的 IP 为准）";
+        }
+        if (isTlsFallbackError(e)) {
+            return "[" + stage + "] TLS 握手失败 (" + detail + ")：设备证书为自签或协议不匹配，已尝试降级明文";
+        }
+        return "[" + stage + "] " + detail;
     }
 }

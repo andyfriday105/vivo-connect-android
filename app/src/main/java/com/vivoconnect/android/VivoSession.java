@@ -1,5 +1,6 @@
 package com.vivoconnect.android;
 
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Surface;
@@ -20,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -28,6 +30,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * Orchestrates the 10380 handshake, 5s heartbeat, and 10381 mirror/control channels.
  * All network work runs off the main thread; callbacks are marshalled to the UI thread.
+ * Port 10380 is normally asleep on real phones, so every connect starts with a wake-up probe.
  */
 public final class VivoSession {
     public interface Ui {
@@ -40,15 +43,24 @@ public final class VivoSession {
     private final Ui ui;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final String pcDeviceId;
-    private final String localIp;
-    private final String connectToken;
+    private final String pcOsType;
+    private final String pcOsVersion;
 
+    private volatile String localIp = "127.0.0.1";
+    private volatile String connectToken = "";
+    private volatile Surface surfaceRef;
     private volatile boolean active;
     private VivoWebSocket heartbeatWs;
     private VivoWebSocket videoWs;
     private VivoWebSocket controlWs;
     private MirrorDecoder decoder;
     private ScheduledExecutorService heartbeatExecutor;
+    private final java.util.concurrent.ExecutorService controlExecutor =
+        Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "vivo-control");
+            t.setDaemon(true);
+            return t;
+        });
     private Thread connectThread;
 
     private volatile int sessionId = 0;
@@ -62,8 +74,10 @@ public final class VivoSession {
     public VivoSession(String pcDeviceId, Ui ui) {
         this.ui = ui;
         this.pcDeviceId = pcDeviceId;
-        this.localIp = ProtocolUtil.firstLocalIp();
-        this.connectToken = ProtocolUtil.generateConnectToken(localIp);
+        // Real Android OS info instead of hardcoded "android"/"14" (reference: os.platform()/os.release()).
+        this.pcOsType = "android";
+        this.pcOsVersion = Build.VERSION.RELEASE == null
+            ? String.valueOf(Build.VERSION.SDK_INT) : Build.VERSION.RELEASE;
     }
 
     public boolean isActive() { return active; }
@@ -74,30 +88,55 @@ public final class VivoSession {
     public int getFrameHeight() { return frameHeight; }
     public String getOrientationMode() { return orientationMode; }
     public boolean isPrivacyEnabled() { return privacyEnabled; }
+    public String getPcDeviceId() { return pcDeviceId; }
+
+    /** Called on SurfaceHolder callbacks (including rotation / full-screen enter/exit). */
+    public void updateSurface(Surface surface) {
+        if (surface == null || !surface.isValid()) return;
+        surfaceRef = surface;
+        MirrorDecoder d = decoder;
+        if (d != null && surface != null) {
+            d.replaceSurface(surface);
+            sendControl(MirrorProtocol.buildRequestKeyframe());
+            log("Surface 已重建/替换，解码器重新配置并请求关键帧");
+        }
+    }
+
+    /** Called from SurfaceHolder.surfaceDestroyed during rotation / leaving full-screen. */
+    public void clearSurface() {
+        surfaceRef = null;
+        MirrorDecoder d = decoder;
+        if (d != null) d.detachSurface();
+    }
 
     public void connect(String ip, Surface surface) {
-        disconnect();
+        disconnectInternal(false);
         String clean = ProtocolUtil.cleanIp(ip);
         if (!ProtocolUtil.isValidIpv4(clean)) {
             ui.log("错误：IP 格式不正确，请输入 IPv4 地址（例如 192.168.1.23）");
             ui.onDisconnected("IP 格式不正确", true);
             return;
         }
+        // Token/localIp must be chosen against the target every connect, not frozen at onCreate.
+        localIp = ProtocolUtil.selectLocalIpForTarget(clean);
+        connectToken = ProtocolUtil.generateConnectToken(localIp);
+        surfaceRef = surface;
         active = true;
-        log("开始连接 " + clean + ":10380（本机 " + localIp + "，connectToken=SHA256(pcIp[0]+4位随机)）");
+        log("开始连接 " + clean + ":10380（本机 " + localIp
+            + "，connectToken=SHA256(pcIp+4位随机)=" + connectToken.substring(0, 8) + "…）");
         ui.state("连接中：" + clean);
-        connectThread = new Thread(() -> runConnect(clean, surface), "vivo-session-connect");
+        connectThread = new Thread(() -> runConnect(clean), "vivo-session-connect");
         connectThread.setDaemon(true);
         connectThread.start();
     }
 
-    private void runConnect(String ip, Surface surface) {
+    private void runConnect(String ip) {
         try {
             String scheme = handshake(ip);
             if (!active) return;
             connectHeartbeat(ip, scheme);
             if (!active) return;
-            connectMirror(ip, surface);
+            connectMirror(ip);
             if (!active) return;
             main.post(() -> {
                 ui.state("已连接：" + ip);
@@ -106,6 +145,7 @@ public final class VivoSession {
         } catch (Exception e) {
             String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
             log("连接失败：" + msg);
+            for (String line : ConnectionDiagnostics.CHECKLIST) log(line);
             if (active) {
                 disconnectInternal(false);
                 main.post(() -> {
@@ -116,15 +156,37 @@ public final class VivoSession {
         }
     }
 
-    /** Steps 1-3 of the 10380 handshake: /version -> /base-info. */
+    /** Steps [1/6]..[4/6]: wake -> TLS -> /version -> /base-info. */
     private String handshake(String ip) throws IOException {
-        Map<String, String> headers = HandshakeMessages.commonHeaders(connectToken);
-        String versionBody = HandshakeMessages.buildVersionBody(
-            pcDeviceId, pcDeviceId.substring(0, Math.min(8, pcDeviceId.length())),
-            connectToken, "android", "14", System.currentTimeMillis());
+        // [1/6] wake sleeping 10380
+        log("[1/6] 唤醒/TCP 10380：向单播/组播/广播发送 M-SEARCH（deviceId=" + pcDeviceId + "），并轮询 TCP 端口…");
+        WakeUp.TcpResult probe = WakeUp.probeTcp(ip, 10380, 600);
+        boolean tcpOpen = probe.open;
+        if (!probe.open) {
+            tcpOpen = WakeUp.tryWake(ip, pcDeviceId, 5200, this::log);
+        } else {
+            log("[1/6] TCP :10380 已开放 (" + probe + ")，跳过唤醒等待");
+        }
 
-        HttpResult version = postWithFallback(ip, "/version", headers, versionBody);
-        log("POST /version (" + version.scheme + ") HTTP " + version.status + ": " + truncate(version.body, 240));
+        // [2/6] TLS / protocol selection
+        String transport = "127.0.0.1".equals(ip) ? "http" : "https";
+        if (tcpOpen) {
+            String tls = WakeUp.probeTls(ip, 10380, 3000);
+            log("[2/6] TLS 探测：" + tls + "；优先 " + transport.toUpperCase(Locale.ROOT)
+                + "（自签证书跳过校验；仅 TLS 类错误才降级 HTTP）");
+        } else {
+            log("[2/6] TLS 探测：跳过（TCP :10380 未开放），后续仍优先 "
+                + transport.toUpperCase(Locale.ROOT) + "（自签证书跳过校验；仅 TLS 类错误才降级 HTTP）");
+        }
+
+        // [3/6] POST /version with 3 retries (5000ms each, 1200ms gap)
+        log("[3/6] POST /version：最多 3 次，每次 5000ms，间隔 1200ms");
+        String connectionId = ProtocolUtil.generateConnectionId();
+        String versionBody = HandshakeMessages.buildVersionBody(
+            pcDeviceId, connectionId, connectToken, pcOsType, pcOsVersion, System.currentTimeMillis());
+        HttpResult version = postVersionWithRetry(ip, versionBody);
+        log("[3/6] POST /version (" + version.scheme + ") HTTP " + version.status
+            + ": " + truncate(version.body, 240));
         Map<String, Object> vJson = HandshakeMessages.parseResponse(version.body);
         if (version.status != 200) throw new IOException("/version HTTP 状态异常: " + version.status);
         String code = HandshakeMessages.responseCode(vJson);
@@ -132,10 +194,15 @@ public final class VivoSession {
             throw new IOException(ProtocolUtil.explainBusinessCode(code, "/version 返回: " + truncate(version.body, 160)));
         }
 
+        // [4/6] POST /base-info — wait up to 45s for the user to tap "允许" on the vivo phone.
+        log("[4/6] POST /base-info：请看 vivo 手机屏幕点「允许 / 信任此设备」（最长等待 45 秒）");
         String baseBody = HandshakeMessages.buildBaseInfoBody(
-            "vivo-connect-android", pcDeviceId, pcDeviceId, "", connectToken, 2);
-        HttpResult base = post(ip, version.scheme, "/base-info", headers, baseBody, 3000, 4500);
-        log("POST /base-info (" + base.scheme + ") HTTP " + base.status + ": " + truncate(base.body, 300));
+            "vivo-connect-android", pcDeviceId, pcDeviceId, "", connectToken,
+            HandshakeMessages.PC_SYSTEM_TYPE_ANDROID);
+        HttpResult base = post(ip, version.scheme, "/base-info",
+            HandshakeMessages.baseInfoHeaders(connectToken), baseBody, 8000, 45000);
+        log("[4/6] POST /base-info (" + base.scheme + ") HTTP " + base.status
+            + ": " + truncate(base.body, 300));
         if (base.status != 200) throw new IOException("/base-info HTTP 状态异常: " + base.status);
         Map<String, Object> bJson = HandshakeMessages.parseResponse(base.body);
         String bCode = HandshakeMessages.responseCode(bJson);
@@ -158,18 +225,36 @@ public final class VivoSession {
         return version.scheme;
     }
 
-    private HttpResult postWithFallback(String ip, String path, Map<String, String> headers, String body) throws IOException {
-        IOException first = null;
-        for (String scheme : schemesFor(ip, "https", "http")) {
+    private HttpResult postVersionWithRetry(String ip, String body) throws IOException {
+        String primary = "127.0.0.1".equals(ip) ? "http" : "https";
+        String alternate = primary.equals("https") ? "http" : "https";
+        IOException last = null;
+        for (int attempt = 1; attempt <= 3; attempt++) {
             try {
-                return post(ip, scheme, path, headers, body, 2500, 4000);
+                return post(ip, primary, "/version", HandshakeMessages.commonHeaders(connectToken), body, 5000, 5000);
             } catch (IOException e) {
-                if (first == null) first = e;
-                log(scheme.toUpperCase() + " " + path + " 失败: " + e.getMessage() + "，尝试备用协议");
+                last = e;
+                log("[3/6] /version 第 " + attempt + "/3 次失败: " + ProtocolUtil.explainConnectFailure("/version", e));
+                if (ProtocolUtil.isTlsFallbackError(e)) {
+                    try {
+                        HttpResult fallback = post(ip, alternate, "/version",
+                            HandshakeMessages.commonHeaders(connectToken), body, 5000, 5000);
+                        log("[3/6] TLS 类错误，降级 " + alternate.toUpperCase(Locale.ROOT) + " 成功");
+                        return fallback;
+                    } catch (IOException fe) {
+                        log("[3/6] " + alternate.toUpperCase(Locale.ROOT) + " 降级失败: "
+                            + fe.getClass().getSimpleName() + ": " + fe.getMessage());
+                    }
+                }
+                if (attempt < 3) {
+                    try { Thread.sleep(1200); } catch (InterruptedException ie) { throw new IOException("连接被取消", ie); }
+                }
             }
         }
-        throw new IOException("无法连接 " + ip + ":10380（" + first.getMessage()
-            + "）。请确认：同一 Wi-Fi、手机已解锁、vivo 办公套件/互传已开启、IP 正确并在手机上点击允许授权。");
+        if (last instanceof java.net.ConnectException) {
+            throw new IOException("[3/6] " + ProtocolUtil.explainConnectFailure("/version", last));
+        }
+        throw new IOException("[3/6] /version 三次尝试均失败: " + ProtocolUtil.explainConnectFailure("/version", last));
     }
 
     private static HttpResult post(String ip, String scheme, String path, Map<String, String> headers,
@@ -185,11 +270,15 @@ public final class VivoSession {
         conn.setConnectTimeout(connectTimeout);
         conn.setReadTimeout(readTimeout);
         conn.setDoOutput(true);
-        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        conn.setRequestProperty("Accept", "application/json, text/plain, */*");
+        conn.setRequestProperty("Accept-Encoding", "identity");
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("Content-Length", String.valueOf(bytes.length));
         for (Map.Entry<String, String> e : headers.entrySet()) conn.setRequestProperty(e.getKey(), e.getValue());
         try {
             try (OutputStream os = conn.getOutputStream()) {
-                os.write(body.getBytes(StandardCharsets.UTF_8));
+                os.write(bytes);
             }
             int status = conn.getResponseCode();
             InputStream is = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
@@ -211,6 +300,7 @@ public final class VivoSession {
         }
     }
 
+    /** [5/6] WSS /ws/heart-beat */
     private void connectHeartbeat(String ip, String preferredScheme) throws IOException {
         String wsScheme = "https".equals(preferredScheme) ? "wss" : "ws";
         IOException first = null;
@@ -219,16 +309,16 @@ public final class VivoSession {
                 VivoWebSocket ws = openWs(scheme + "://" + ip + ":10380/ws/heart-beat",
                     Arrays.asList(HandshakeMessages.WS_SUBPROTOCOL, connectToken), null);
                 heartbeatWs = ws;
-                log("/ws/heart-beat 已连接 (" + scheme + ")，协商子协议: "
+                log("[5/6] 心跳 /ws/heart-beat 已连接 (" + scheme + ")，协商子协议: "
                     + (ws.getNegotiatedProtocol().isEmpty() ? "(无)" : ws.getNegotiatedProtocol()));
                 startHeartbeat();
                 return;
             } catch (IOException e) {
                 if (first == null) first = e;
-                log("/ws/heart-beat " + scheme + " 失败: " + e.getMessage());
+                log("[5/6] /ws/heart-beat " + scheme + " 失败: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             }
         }
-        throw new IOException("/ws/heart-beat 握手失败: " + first.getMessage());
+        throw new IOException("[5/6] /ws/heart-beat 握手失败: " + first.getMessage());
     }
 
     private void startHeartbeat() {
@@ -244,13 +334,15 @@ public final class VivoSession {
             try {
                 ws.sendText(HandshakeMessages.heartbeatJson());
             } catch (IOException e) {
-                log("心跳发送失败: " + e.getMessage());
+                log("心跳发送失败: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             }
         }, 0, 5, TimeUnit.SECONDS);
     }
 
-    private void connectMirror(String ip, Surface surface) throws IOException {
-        decoder = new MirrorDecoder(surface, new MirrorDecoder.Callback() {
+    /** [6/6] 10381 /mirror/screen + /mirror/control */
+    private void connectMirror(String ip) throws IOException {
+        Surface initial = surfaceRef;
+        decoder = new MirrorDecoder(initial, new MirrorDecoder.Callback() {
             @Override public void onLog(String line) { log(line); }
             @Override public void onResolution(int w, int h) {
                 frameWidth = w;
@@ -277,15 +369,18 @@ public final class VivoSession {
                 videoWs = ws;
                 mirrorScheme = s;
                 ws.sendText(MirrorProtocol.buildScreenStart(2, 2336, 60, privacyEnabled, "41"));
-                log("/mirror/screen 已连接 (" + s + ")，已发送 SCREEN_START");
+                log("[6/6] /mirror/screen 已连接 (" + s + ")，已发送 SCREEN_START");
                 break;
             } catch (IOException e) {
                 if (first == null) first = e;
-                log("/mirror/screen " + s + " 失败: " + e.getMessage());
+                log("[6/6] /mirror/screen " + s + " 失败: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+                // Reference web-mirror.js: ECONNREFUSED should not be masked by a fallback retry.
+                if (e instanceof java.net.ConnectException) break;
             }
         }
         if (videoWs == null) {
-            throw new IOException("无法连接 " + ip + ":10381/mirror/screen（" + first.getMessage()
+            throw new IOException("[6/6] 无法连接 " + ip + ":10381/mirror/screen（"
+                + (first == null ? "unknown" : first.getClass().getSimpleName() + ": " + first.getMessage())
                 + "）。vivo 平板通常无 10381 服务；请确保手机端投屏服务已唤醒且已授权。");
         }
 
@@ -293,9 +388,10 @@ public final class VivoSession {
             controlWs = openWs((mirrorScheme == null ? "wss" : mirrorScheme) + "://" + ip + ":10381/mirror/control",
                 Collections.singletonList(HandshakeMessages.WS_SUBPROTOCOL),
                 Collections.singletonMap("token", connectToken));
-            log("/mirror/control 已连接");
+            log("[6/6] /mirror/control 已连接");
         } catch (IOException e) {
-            log("控制信道 /mirror/control 建立失败（仅视频模式）: " + e.getMessage());
+            log("[6/6] 控制信道 /mirror/control 建立失败（仅视频模式）: "
+                + e.getClass().getSimpleName() + ": " + e.getMessage());
             controlWs = null;
         }
     }
@@ -303,7 +399,7 @@ public final class VivoSession {
     private VivoWebSocket openWs(String url, java.util.List<String> protocols,
                                  Map<String, String> headers) throws IOException {
         Map<String, String> h = headers == null ? new LinkedHashMap<>() : new LinkedHashMap<>(headers);
-        VivoWebSocket ws = new VivoWebSocket(url, protocols, h, true, 3500, new VivoWebSocket.Listener() {
+        VivoWebSocket ws = new VivoWebSocket(url, protocols, h, true, 8000, new VivoWebSocket.Listener() {
             @Override public void onOpen(String negotiated) {}
             @Override public void onText(String text) {
                 if (text == null) return;
@@ -317,6 +413,7 @@ public final class VivoSession {
                         frameWidth = w;
                         frameHeight = h2;
                         if (decoder != null) decoder.setVideoSize(w, h2);
+                        main.post(() -> ui.state("投屏中 " + w + "x" + h2));
                     }
                     log("投屏设备信息: " + truncate(text, 220));
                 } else if (text.startsWith("PHONE_SCREENSHOT_NOTIFY:") || text.startsWith("BG_CAST:")) {
@@ -337,16 +434,19 @@ public final class VivoSession {
     }
 
     public void sendControl(String line) {
-        VivoWebSocket ws = controlWs;
+        final VivoWebSocket ws = controlWs;
         if (ws == null || !ws.isOpen()) {
             log("控制通道未就绪，无法发送控制指令");
             return;
         }
-        try {
-            ws.sendText(line);
-        } catch (IOException e) {
-            log("控制指令发送失败: " + e.getMessage());
-        }
+        // Never block / perform socket writes on the UI thread (NetworkOnMainThreadException).
+        controlExecutor.execute(() -> {
+            try {
+                ws.sendText(line);
+            } catch (Exception e) {
+                log("控制指令发送失败: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            }
+        });
     }
 
     public void tapKey(int keycode) {
@@ -355,6 +455,7 @@ public final class VivoSession {
         log("发送按键 keycode=" + keycode);
     }
 
+    /** relX/relY are already normalized to the fitted video rect (letterbox subtracted). */
     public void sendTouch(int action, double relX, double relY) {
         sendControl(MirrorProtocol.buildTouchAction(action, relX, relY,
             frameWidth, frameHeight, deviceWidth, deviceHeight, orientationMode, sessionId));
@@ -396,7 +497,7 @@ public final class VivoSession {
     }
 
     private static java.util.List<String> schemesFor(String ip, String primary, String alternate) {
-        return "127.0.0.1".equals(ip) ? Arrays.asList(alternate, primary) : Arrays.asList(primary, alternate);
+        return Arrays.asList(primary, alternate);
     }
 
     private void log(String line) {

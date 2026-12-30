@@ -77,8 +77,8 @@ jobs:
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.1.0' }}
-          name: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.1.0 (debug APK)' }}
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.1.1' }}
+          name: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.1.1 (debug APK)' }}
           body: |
             Unofficial independent Android client for vivo Office Kit LAN screen mirroring/control.
             Debug APK built by GitHub Actions from `${{ github.sha }}`.
