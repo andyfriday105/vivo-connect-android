@@ -23,6 +23,11 @@ android {
         }
     }
 
+    buildFeatures {
+        // AGP 8+ disables BuildConfig generation by default; MainActivity reads VERSION_NAME from it.
+        buildConfig true
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

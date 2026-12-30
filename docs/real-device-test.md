@@ -105,13 +105,36 @@ WS `/ws/heart-beat`（子协议 `v1.hc.vivo.com.cn, <token>`）升级成功后�
 | 授权 8s 超时放行 | VivoSession | ✅ 与桌面端一致（实测 1s 内即回） |
 | SCREEN_START 载荷 | MirrorProtocol.buildScreenStart | ✅ 真机接受并回流 |
 | 分片帧重组 | VivoWebSocket.FrameDecoder | ✅ DEVICE_INFO 分片实测可还原 |
-| 10381 动态开启 | 授权后连接 | ✅ 无需预先探测 |
+| 10381 动态开启 | 授权后连接 | ⚠️ 有秒级启动延迟，v0.1.10 起连接加重试（见 §6） |
 
-## 6. 已知限制与后续
+## 6. APK 端到端验证（v0.1.10，2026-12-31）
+
+用 GitHub Actions 云端构建的 app-debug.apk（CI run 52847337470，versionCode 11）在真机走完整客户端链路
+（App 运行在手机上，经 LAN IP 192.168.31.153 回环连接自身服务）：
+
+- **关键发现：`res_authrity auth=1` 之后手机的 :10381 并非立即监听**（启动延迟亚秒到数秒）。
+  v0.1.9 紧跟着连 `/mirror/screen` 吃到 ECONNREFUSED 即整链失败；真机日志实录：
+  `[6/6] 10381 尚未就绪（授权后手机端投屏服务有启动延迟），等待重试 1/20` → 1 秒后
+  `[6/6] /mirror/screen 已连接 (wss)，已发送 SCREEN_START`。
+- 修复：VivoSession.connectMirror 对 10381 连接增加有界重试（20 次 × 500ms ≈ 10s 预算，
+  仅 ConnectException 重试，保持 web-mirror.js「ECONNREFUSED 不被降级掩盖」语义；
+  参考实现是先轮询 `GET /QueryPortStatus?port=10381` 再开镜像套接字）。
+- 全链路结果：`[1/6]` 唤醒 → `[3/6]` /version 0000 → `[4/6]` /base-info 0000 →
+  `[5/6]` wss 心跳 + `res_authrity auth=1`（自动放行）→ `[6/6]` SCREEN_START →
+  **投屏中 1080x2376**（SurfaceView 沉浸式全屏），netstat 稳定 4 条 ESTABLISHED
+  （心跳 + 镜像视频 + 控制 + keep-alive），30 秒以上无断流。
+- 反控实测：主界面「音量+」按钮 → `发送音量+ (KEYCODE_EVENT keycode=24)` 经
+  /mirror/control 发出；手机端显示系统音量条（KEYCODE 注入走输入管线，不回写
+  settings 的 volume 值，故用 settings 读数验证会误判为无效）。
+- 其他线上行为：心跳通道持续收到 `{"state":"normal"}`（每 5s，双通道各一）与
+  `NOTIFY_PASS:{"isPass":false,"privacyState":"normal","sessionId":0}` 等服务端推送；
+  控制条为自绘 overlay（uiautomator bounds=[0,0]，自动化需按提示双击唤出后靠文本定位）。
+
+## 7. 已知限制与后续
 
 - 授权弹窗从未出现，推测仅在手机端关闭「自动连接」或特定安全策略下弹出；
   `res_authrity` 的 `source/start_from/state` 字段语义待逆向补充。
 - 本次经 adb forward 测试；LAN 直连（192.168.31.153）握手/授权结果完全一致。
 - 音频（`with_audio:true`）、后台投屏（`is_phone_support_bg_cast:false`）、息屏镜像
   （`is_support_offscreen_mirror:false`）等能力位以 `DEVICE_INFO` 实测为准。
-- 真机 APK 端到端测试（客户端 App 走完整链路）待 Gradle 工具链就绪后进行。
+- 真机 APK 端到端测试已完成（见 §6）：投屏画面、心跳保活、控制信道均验证通过。
