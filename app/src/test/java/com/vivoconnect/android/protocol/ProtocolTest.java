@@ -391,6 +391,37 @@ public class ProtocolTest {
         assertEquals("a@b", d.account);
     }
 
+    /** Native SSDPSocket::parserResponseData template: RESPONSE + DATE + compatGsonStr only. */
+    @Test public void ssdpNativeMinimalResponseFormat() {
+        String minimal = "RESPONSE * HTTP/1.1\r\nDATE:Wed, 12 Dec 2025 08:00:00 GMT\r\n"
+            + "compatGsonStr:{\"deviceId\":\"8888\",\"deviceName\":\"vivo Pad2\",\"deviceType\":\"pad\","
+            + "\"account\":\"acc\",\"openId\":\"oid\",\"guide\":\"0\",\"isOpenIdSame\":1}\r\n\r\n";
+        SsdpProtocol.Device d = SsdpProtocol.parsePacket(minimal, "192.168.31.10");
+        assertNotNull(d);
+        assertEquals("8888", d.deviceId);
+        assertEquals("vivo Pad2", d.deviceName);
+        assertEquals("pad", d.deviceType);
+        assertEquals("acc", d.account);
+    }
+
+    /** Native SSDPSocket::parserOldResponseData template: header-style fields only. */
+    @Test public void ssdpOldFormatHeaderResponse() {
+        String old = "RESPONSE * HTTP/1.1\r\nDATE:Wed, 12 Dec 2025 08:00:00 GMT\r\n"
+            + "deviceName:Vivo X50\r\naccount:acc2\r\nopenId:oid2\r\npcCustomizedData:x\r\n"
+            + "deviceId:66333834\r\ndeviceType:mobile\r\n\r\n";
+        SsdpProtocol.Device od = SsdpProtocol.parsePacket(old, "192.168.31.53");
+        assertNotNull(od);
+        assertEquals("66333834", od.deviceId);
+        assertEquals("Vivo X50", od.deviceName);
+        assertEquals("phone", od.deviceType);
+        assertEquals("acc2", od.account);
+
+        String oldPad = "RESPONSE * HTTP/1.1\r\ndeviceId:d2\r\ndeviceType:pad\r\n\r\n";
+        SsdpProtocol.Device p = SsdpProtocol.parsePacket(oldPad, "10.0.0.2");
+        assertNotNull(p);
+        assertEquals("pad", p.deviceType);
+    }
+
     @Test public void tlsFallbackClassification() {
         assertTrue(ProtocolUtil.isTlsFallbackError(new javax.net.ssl.SSLHandshakeException("bad certificate")));
         assertTrue(ProtocolUtil.isTlsFallbackError("WRONG_VERSION_NUMBER"));

@@ -6,7 +6,9 @@ import java.util.Map;
 
 /**
  * vivo private SSDP discovery datagram format (UDP 239.255.255.250:2200).
- * Reference: src/ssdp-scanner.js lines 7-8, 43-106, 123-137 (MIT).
+ * Reference: src/ssdp-scanner.js lines 7-8, 43-106, 123-137 (MIT), cross-checked
+ * against the vivoesService_x64.exe string table (SSDPSocket::parserSSDPData /
+ * parserResponseData / parserOldResponseData); see docs/ssdp-reverse.md.
  */
 public final class SsdpProtocol {
     public static final String MULTICAST_ADDR = "239.255.255.250";
@@ -71,11 +73,18 @@ public final class SsdpProtocol {
         String usn = h.get("usn");
         String compat = h.get("compatgsonstr");
         String service = h.get("service");
+        // Old phone firmware answers with header-style fields only (native
+        // SSDPSocket::parserOldResponseData): deviceName/account/openId/
+        // pcCustomizedData/deviceId/deviceType, no NT/ST/USN/Service.
+        boolean oldFormat = h.get("deviceid") != null && (h.get("devicename") != null
+            || h.get("devicetype") != null || h.get("account") != null
+            || h.get("openid") != null || h.get("pccustomizeddata") != null);
         boolean isVivo = (nt != null && nt.contains(NT_VIVO))
             || (st != null && st.contains(NT_VIVO))
             || (usn != null && usn.toUpperCase(Locale.ROOT).contains(USN_VIVO))
             || compat != null
-            || (service != null && service.contains("com.vivo"));
+            || (service != null && service.contains("com.vivo"))
+            || oldFormat;
         if (!isVivo) return null;
 
         Map<String, Object> extra = null;
@@ -90,12 +99,14 @@ public final class SsdpProtocol {
                 : extra.get("marketName") != null ? extra.get("marketName") : extra.get("model"))
             : h.getOrDefault("devicename", "vivo (" + sourceIp + ")");
         String deviceType = "phone";
-        if (extra != null && ("2".equals(String.valueOf(extra.get("deviceType")))
-                || "pad".equalsIgnoreCase(String.valueOf(extra.get("deviceType"))))) {
+        String rawType = (extra != null && extra.get("deviceType") != null)
+            ? String.valueOf(extra.get("deviceType")) : h.get("devicetype");
+        if (rawType != null && ("2".equals(rawType) || "pad".equalsIgnoreCase(rawType))) {
             deviceType = "pad";
         }
         String account = (extra != null && extra.get("account") != null)
-            ? String.valueOf(extra.get("account")) : h.getOrDefault("openid", "");
+            ? String.valueOf(extra.get("account"))
+            : h.get("account") != null ? h.get("account") : h.getOrDefault("openid", "");
         return new Device(sourceIp == null ? "" : sourceIp, deviceId, deviceName, deviceType, account, h);
     }
 }

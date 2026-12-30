@@ -17,7 +17,7 @@
 - 分阶段连接日志：`[1/6]` 唤醒/TCP 10380、`[2/6]` TLS 探测、`[3/6]` `/version`、`[4/6]` `/base-info`（提示看 vivo 手机点允许）、`[5/6]` 心跳 WS、`[6/6]` 10381 投屏；每阶段给出成功/失败原因与异常类名/message，token 只显示前 8 位。
 - 「连接诊断」按钮：对输入 IP 依次探测 TCP 10380/10381（区分 refused/timeout/成功并带耗时）、TLS 握手、`POST /version`（HTTP 状态与 body 片段）、一轮 UDP SSDP（发/收包数），中文逐行输出结论与排查清单。
 - 优雅中文报错：IP 格式错误、TCP 拒绝（10380 休眠/未开办公套件）、TCP 超时（非同 Wi-Fi/AP 隔离/IP 错）、TLS 失败、HTTP 状态、业务码（`0004`/`0007`/`0009`/`0010`/`0016`/`0020`），失败自动回到主界面显示完整日志，不崩溃。
-- 单元测试：28 项纯 JVM JUnit 测试，覆盖 connectToken 计算、握手 JSON（`pcSystemType` 字符串、`connectionId` 格式）、header 拆分、帧解析、avcC/hvcC、控制报文、坐标映射、letterbox 坐标换算、SSDP 报文/解析、WebSocket 帧编解码、本机 IP 同网段选择、全角 IP 清洗、TLS 降级分类、唤醒目标地址。
+- 单元测试：31 项纯 JVM JUnit 测试，覆盖 connectToken 计算、握手 JSON（`pcSystemType` 字符串、`connectionId` 格式）、header 拆分、帧解析、avcC/hvcC、控制报文、坐标映射、letterbox 坐标换算、SSDP 报文/解析（含原生最小 `RESPONSE` 与旧固件头格式）、WebSocket 帧编解码、本机 IP 同网段选择、全角 IP 清洗、TLS 降级分类、唤醒目标地址。
 - 本地协议验证工具：`tools/mock_vivo.py`（Python 自签 TLS `:10380` + WSS 心跳 + `:10381` 投屏/控制 + UDP 2200 SSDP），仅用于验证客户端协议逻辑，不代表真 vivo 设备行为。
 
 ## 真机排查（重点：10380 平时休眠）
@@ -84,5 +84,7 @@ python3 tools/mock_vivo.py --host 0.0.0.0 --events /tmp/mock_vivo_events.log
 - `src/ssdp-scanner.js`：被动 2200 + 逐网卡主动临时端口、M-SEARCH 3 轮（0/800/1700ms）、TTL/loopback 设置、响应解析。
 - `src/web-mirror.js`：`extractAnnexBPayload` 帧剥离、WS 连接与子协议、`SCREEN_START` 字段、控制消息（`MOUSE_EVENT`/`KEYCODE_EVENT`/`SCROLL_EVENT`/`TEXT_EVENT`/`RESOLUTION_SETTINGS`/`PC_MIRROR_CONFIG`/`PHONE_SCREENSHOT`）。
 - `public/mirror.html`：鼠标 action 0/1/2、Android keycode 映射、`mapToDeviceCoords` 坐标换算。
+
+此外，对官方 `vivoesService` 原生二进制字符串表的逆向交叉验证了 SSDP 线协议（`M-SEARCH`/`NOTIFY`/`RESPONSE` 报文模板、旧固件头格式、`compatGsonStr` JSON 字段、`connectSSDP` 唤醒语义），完整证据与字段对照见 [docs/ssdp-reverse.md](docs/ssdp-reverse.md)。
 
 本项目 LICENSE 为 MIT。
