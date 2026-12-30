@@ -100,7 +100,7 @@ public final class WakeUp {
 
     private static String subjectAltNames(X509Certificate cert) {
         try {
-            List<List<?>> names = cert.getSubjectAlternativeNames();
+            java.util.Collection<List<?>> names = cert.getSubjectAlternativeNames();
             if (names == null || names.isEmpty()) return "";
             StringBuilder sb = new StringBuilder();
             for (List<?> name : names) {
