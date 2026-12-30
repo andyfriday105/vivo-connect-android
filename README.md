@@ -87,4 +87,6 @@ python3 tools/mock_vivo.py --host 0.0.0.0 --events /tmp/mock_vivo_events.log
 
 此外，对官方 `vivoesService` 原生二进制字符串表的逆向交叉验证了 SSDP 线协议（`M-SEARCH`/`NOTIFY`/`RESPONSE` 报文模板、旧固件头格式、`compatGsonStr` JSON 字段、`connectSSDP` 唤醒语义），完整证据与字段对照见 [docs/ssdp-reverse.md](docs/ssdp-reverse.md)。
 
+真机（vivo X50 / Android 13）实测验证了 10380 握手、`req_authrity` 投屏授权与 10381 镜像通道的线上行为（含 `res_authrity` 无冒号响应格式、锁屏业务码 `0007`、解锁态自动授权无弹窗、`SCREEN_START` 后 H.264 流直通），详见 [docs/real-device-test.md](docs/real-device-test.md)。
+
 本项目 LICENSE 为 MIT。
