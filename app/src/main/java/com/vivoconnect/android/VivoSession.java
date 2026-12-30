@@ -189,6 +189,7 @@ public final class VivoSession {
         String connectionId = ProtocolUtil.generateConnectionId();
         String versionBody = HandshakeMessages.buildVersionBody(
             pcDeviceId, connectionId, connectToken, pcOsType, pcOsVersion, System.currentTimeMillis());
+        log("[3/6] /version 请求体（token 已脱敏）: " + ProtocolUtil.maskSecrets(versionBody));
         HttpResult version = postVersionWithRetry(ip, versionBody);
         log("[3/6] POST /version (" + version.scheme + ") HTTP " + version.status
             + ": " + truncate(version.body, 240));

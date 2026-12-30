@@ -87,7 +87,7 @@ public final class WakeUp {
             String subject = cert.getSubjectX500Principal().getName();
             StringBuilder detail = new StringBuilder("证书主体=").append(subject);
             String sans = subjectAltNames(cert);
-            if (!sans.isEmpty()) detail.append("；SAN=").append(sans);
+            detail.append("；SAN=").append(sans.isEmpty() ? "(空)" : sans);
             String all = (subject + " " + sans).toLowerCase(Locale.ROOT);
             if (!all.contains("vivo") && !all.contains("iqoo")) {
                 detail.append("；注意：证书主体/SAN 未见 vivo/iQOO 标识");

@@ -276,6 +276,12 @@ public final class ProtocolUtil {
             + "Unrecognized SSL|socket hang up|packet length too long|Certificate|handshake).*");
     }
 
+    /** Mask connectToken/newToken in a handshake JSON or header snapshot copied to the diagnostic log. */
+    public static String maskSecrets(String text) {
+        if (text == null || text.isEmpty()) return "";
+        return text.replaceAll("\"(token|newToken)\"\\s*:\\s*\"[^\"]*\"", "\"$1\":\"…\"");
+    }
+
     /** Human-readable, stage-specific diagnosis of a socket / TLS failure. */
     public static String explainConnectFailure(String stage, Throwable e) {
         String name = e == null ? "unknown" : e.getClass().getSimpleName();

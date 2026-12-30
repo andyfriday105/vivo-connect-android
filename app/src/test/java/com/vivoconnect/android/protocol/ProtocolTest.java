@@ -411,4 +411,12 @@ public class ProtocolTest {
         assertTrue(targets.contains("255.255.255.255"));
         assertTrue(targets.size() >= 3);
     }
+
+    @Test public void handshakeSecretsAreMaskedInLogs() {
+        String raw = "{\"token\":\"abc123\",\"pcDeviceId\":\"dev\",\"newToken\":\"abc123\"}";
+        String masked = ProtocolUtil.maskSecrets(raw);
+        assertFalse(masked.contains("abc123"));
+        assertTrue(masked.contains("\"token\":\"…\""));
+        assertTrue(masked.contains("\"newToken\":\"…\""));
+    }
 }
