@@ -1,6 +1,5 @@
 package com.vivoconnect.android;
 
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Surface;
@@ -77,10 +76,9 @@ public final class VivoSession {
     public VivoSession(String pcDeviceId, Ui ui) {
         this.ui = ui;
         this.pcDeviceId = pcDeviceId;
-        // Report the tested desktop platform in pcOsType; only the OS release carries Android info.
+        // Replicate the desktop Node peer: win32 platform plus a Windows release string.
         this.pcOsType = HandshakeMessages.PC_OS_TYPE;
-        this.pcOsVersion = Build.VERSION.RELEASE == null
-            ? String.valueOf(Build.VERSION.SDK_INT) : Build.VERSION.RELEASE;
+        this.pcOsVersion = HandshakeMessages.PC_OS_VERSION_DESKTOP;
     }
 
     public boolean isActive() { return active; }
@@ -189,6 +187,10 @@ public final class VivoSession {
         String connectionId = ProtocolUtil.generateConnectionId();
         String versionBody = HandshakeMessages.buildVersionBody(
             pcDeviceId, connectionId, connectToken, pcOsType, pcOsVersion, System.currentTimeMillis());
+        Map<String, String> versionHeaders = HandshakeMessages.commonHeaders(connectToken);
+        log("[3/6] /version 请求头: version=" + versionHeaders.get("version")
+            + ", newToken=…, X-ES-HTTP-VERSION=" + versionHeaders.get(HandshakeMessages.HTTP_VERSION_HEADER)
+            + ", Connection=" + versionHeaders.get("Connection"));
         log("[3/6] /version 请求体（token 已脱敏）: " + ProtocolUtil.maskSecrets(versionBody));
         HttpResult version = postVersionWithRetry(ip, versionBody);
         log("[3/6] POST /version (" + version.scheme + ") HTTP " + version.status
@@ -282,7 +284,7 @@ public final class VivoSession {
         conn.setDoOutput(true);
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         conn.setRequestProperty("Accept", "application/json, text/plain, */*");
-        conn.setRequestProperty("Accept-Encoding", "identity");
+        // The reference Node client sends no Accept-Encoding header; do not add one.
         conn.setRequestProperty("Content-Type", "application/json");
         conn.setRequestProperty("Content-Length", String.valueOf(bytes.length));
         // Match the reference Node client: no explicit User-Agent header is sent.

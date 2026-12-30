@@ -5,7 +5,7 @@
     <string name="connect">连接</string>
     <string name="disconnect">断开</string>
     <string name="discover">SSDP 发现</string>
-    <string name="pair_guide">真机排查清单（v0.1.8）：\n1. 两端连同一 Wi-Fi 同频段，关闭 AP 隔离/访客网；vivo 手机已解锁。\n2. vivo 手机打开「办公套件/互传」并保持活动；官方 ES-SSDP 的 :10380 由电脑端原生服务 connectSSDP 拉起，APK 的 M-SEARCH 不能替代该唤醒，需等服务已开放后立即重试。\n3. IP 以 vivo「设置 → WLAN → 当前网络」为准；平板通常无 :10381 投屏服务。\n4. 授权弹窗出现时立刻点「允许/信任此设备」；失败时点「连接诊断」并「复制日志」发回。\n5. 全屏：连接或「全屏预览」进入沉浸式全屏，系统返回键先退出全屏（不断开），双击或点屏幕边缘唤出悬浮控制条。\n6. 本应用为非官方实验性客户端，尚未在真 vivo 手机上验证；TLS 自签跳过校验，请仅在可信局域网使用。</string>
+    <string name="pair_guide">真机排查清单（v0.1.9）：\n1. 两端连同一 Wi-Fi 同频段，关闭 AP 隔离/访客网；vivo 手机已解锁。\n2. vivo 手机打开「办公套件/互传」并保持活动；官方 ES-SSDP 的 :10380 由电脑端原生服务 connectSSDP 拉起，APK 的 M-SEARCH 不能替代该唤醒，需等服务已开放后立即重试。\n3. IP 以 vivo「设置 → WLAN → 当前网络」为准；平板通常无 :10381 投屏服务。\n4. 授权弹窗出现时立刻点「允许/信任此设备」；失败时点「连接诊断」并「复制日志」发回。\n5. 全屏：连接或「全屏预览」进入沉浸式全屏，系统返回键先退出全屏（不断开），双击或点屏幕边缘唤出悬浮控制条。\n6. 本应用为非官方实验性客户端，尚未在真 vivo 手机上验证；TLS 自签跳过校验，请仅在可信局域网使用。</string>
     <string name="video_placeholder">全屏投屏画面将在此显示（需连接支持 :10381 的 vivo 手机）；双击或点屏幕边缘唤出悬浮控制条</string>
     <string name="log_label">状态日志（可点「复制日志」/「分享日志」发回）</string>
     <string name="devices_label">发现的设备（点击填入 IP）</string>

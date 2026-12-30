@@ -21,6 +21,8 @@ public final class HandshakeMessages {
      * platform string rather than "android", which the phone may treat as a mobile peer.
      */
     public static final String PC_OS_TYPE = "win32";
+    /** Match a desktop Windows release string sent by the reference Node client. */
+    public static final String PC_OS_VERSION_DESKTOP = "10.0.19045";
 
     private HandshakeMessages() {}
 

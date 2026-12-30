@@ -1,7 +1,5 @@
 package com.vivoconnect.android;
 
-import android.os.Build;
-
 import com.vivoconnect.android.protocol.HandshakeMessages;
 import com.vivoconnect.android.protocol.Json;
 import com.vivoconnect.android.protocol.ProtocolUtil;
@@ -60,7 +58,7 @@ public final class ConnectionDiagnostics {
         String versionBody = HandshakeMessages.buildVersionBody(
             pcDeviceId, ProtocolUtil.generateConnectionId(), token,
             HandshakeMessages.PC_OS_TYPE,
-            Build.VERSION.RELEASE == null ? String.valueOf(Build.VERSION.SDK_INT) : Build.VERSION.RELEASE,
+            HandshakeMessages.PC_OS_VERSION_DESKTOP,
             System.currentTimeMillis());
         String scheme = "127.0.0.1".equals(ip) ? "http" : "https";
         try {
@@ -103,7 +101,6 @@ public final class ConnectionDiagnostics {
         conn.setReadTimeout(readTimeout);
         conn.setDoOutput(true);
         conn.setRequestProperty("Accept", "application/json, text/plain, */*");
-        conn.setRequestProperty("Accept-Encoding", "identity");
         conn.setRequestProperty("Content-Type", "application/json");
         conn.setRequestProperty("Content-Length", String.valueOf(body.getBytes(StandardCharsets.UTF_8).length));
         // Match the reference Node client: no explicit User-Agent header is sent.

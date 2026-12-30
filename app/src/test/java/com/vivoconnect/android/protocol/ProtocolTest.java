@@ -323,7 +323,7 @@ public class ProtocolTest {
         assertEquals(cid, Json.str(m, "connectionId"));
         assertEquals(deviceId, Json.str(m, "pcDeviceId"));
         assertEquals(HandshakeMessages.PC_OS_TYPE, Json.str(m, "pcOsType"));
-        assertEquals("14", Json.str(m, "pcOsVersion"));
+        assertEquals(HandshakeMessages.PC_OS_VERSION_DESKTOP, Json.str(m, "pcOsVersion"));
         // SSDP and handshake share the exact same pcDeviceId
         assertTrue(SsdpProtocol.buildSearchPacket(deviceId).contains("deviceId:" + deviceId));
     }
