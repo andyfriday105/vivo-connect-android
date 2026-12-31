@@ -1,16 +1,21 @@
 package com.vivoconnect.android;
 
 import android.media.MediaCodec;
+import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
 import android.media.MediaFormat;
 import android.view.Surface;
 
 import com.vivoconnect.android.protocol.MirrorProtocol;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
@@ -38,11 +43,15 @@ public final class MirrorDecoder {
 
     private MediaCodec codec;
     private String configuredCodec = "";
-    private boolean waitingForKeyFrame = true;
+    private volatile boolean waitingForKeyFrame = true;
     private long lastKeyFrameRequestAt = 0L;
     private byte[] cachedSps;
     private byte[] cachedPps;
     private byte[] cachedVps;
+    // Frame accounting for the periodic "镜像统计" log line (separates network vs decode limits).
+    private final AtomicLong droppedWindow = new AtomicLong();
+    private final AtomicLong droppedTotal = new AtomicLong();
+    private long statFramesIn, statBytesIn, statFramesOut, statWindowAt;
 
     public MirrorDecoder(Surface surface, Callback callback) {
         this.surface = surface;
@@ -100,6 +109,10 @@ public final class MirrorDecoder {
         if (!queue.offer(annexB)) {
             queue.poll();
             queue.offer(annexB); // keep newest frame for low latency
+            droppedWindow.incrementAndGet();
+            droppedTotal.incrementAndGet();
+            // A dropped frame breaks the reference chain: the decoder can only resync on an IDR.
+            waitingForKeyFrame = true;
         }
     }
 
@@ -142,14 +155,38 @@ public final class MirrorDecoder {
                     continue;
                 }
                 byte[] payload = injectCachedConfig(annexB, info);
+                statFramesIn++;
+                statBytesIn += payload.length;
                 if (!queueInput(payload, (System.nanoTime() - startNs) / 1000L)) {
                     resetCodec("解码输入队列异常，等待下一关键帧");
                     waitingForKeyFrame = true;
                 }
+                maybeLogStats();
             }
         } finally {
             releaseCodec();
         }
+    }
+
+    /** Periodic decode-pipeline accounting so network vs decode limits can be told apart on-device. */
+    private void maybeLogStats() {
+        long now = System.currentTimeMillis();
+        if (statWindowAt == 0) {
+            statWindowAt = now;
+            return;
+        }
+        if (now - statWindowAt < 5000) return;
+        long dt = now - statWindowAt;
+        long drops = droppedWindow.getAndSet(0);
+        long fpsIn = statFramesIn * 1000 / dt;
+        long fpsOut = statFramesOut * 1000 / dt;
+        long kbps = statBytesIn * 8 / dt;
+        callback.onLog(String.format(Locale.US, "镜像统计: 入 %d 帧/s (%d kbps) 出 %d 帧/s 丢帧 %d (累计 %d)",
+                fpsIn, kbps, fpsOut, drops, droppedTotal.get()));
+        statFramesIn = 0;
+        statBytesIn = 0;
+        statFramesOut = 0;
+        statWindowAt = now;
     }
 
     private void cacheConfig(MirrorProtocol.NaluInfo info) {
@@ -183,13 +220,23 @@ public final class MirrorDecoder {
                 fmt.setByteBuffer("csd-0", ByteBuffer.wrap(csd0));
                 if (csd1 != null) fmt.setByteBuffer("csd-1", ByteBuffer.wrap(csd1));
             }
-            codec = MediaCodec.createDecoderByType(wantCodec);
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                fmt.setInteger(MediaFormat.KEY_PRIORITY, 0); // realtime
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                fmt.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                fmt.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE);
+            }
+            codec = pickDecoder(wantCodec);
             configuredCodec = wantCodec;
             currentCsd0 = csd0;
             codec.configure(fmt, surface, null, 0);
             codec.start();
             waitingForKeyFrame = !info.hasIdr;
             callback.onLog("解码器已配置: " + wantCodec + " " + videoWidth + "x" + videoHeight
+                + " [" + (isHardwareName(codec.getName()) ? "硬解" : "软解") + " " + codec.getName() + "]"
                 + (configReady ? " (含 SPS/PPS" + (cachedVps != null ? "/VPS" : "") + ")" : " (等待 SPS/PPS)"));
             return true;
         } catch (Exception e) {
@@ -200,6 +247,41 @@ public final class MirrorDecoder {
     }
 
     private byte[] currentCsd0;
+
+    /**
+     * Prefer a hardware-accelerated decoder (MediaCodecList scan); software codecs
+     * like c2.android.* cannot keep up with 1080p-class mirror streams and turn the
+     * mirror into a slideshow. Falls back to createDecoderByType on any problem.
+     */
+    private MediaCodec pickDecoder(String mime) {
+        try {
+            MediaCodecList list = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
+            MediaCodecInfo fallback = null;
+            for (MediaCodecInfo info : list.getCodecInfos()) {
+                if (info.isEncoder()) continue;
+                boolean supports = false;
+                for (String t : info.getSupportedTypes()) {
+                    if (t.equalsIgnoreCase(mime)) { supports = true; break; }
+                }
+                if (!supports) continue;
+                if (isHardwareName(info.getName())) {
+                    return MediaCodec.createByCodecName(info.getName());
+                }
+                if (fallback == null) fallback = info;
+            }
+            if (fallback != null) return MediaCodec.createByCodecName(fallback.getName());
+        } catch (Exception e) {
+            callback.onLog("解码器枚举失败，回退默认选择: " + e.getMessage());
+        }
+        return MediaCodec.createDecoderByType(mime);
+    }
+
+    /** Hardware decoders are vendor-named (c2.qti.*, c2.exynos.*, omx.qcom.*); c2.android.* / google.* are software. */
+    private static boolean isHardwareName(String name) {
+        if (name == null) return false;
+        String n = name.toLowerCase(Locale.US);
+        return !n.contains("android") && !n.contains("google") && !n.contains(".sw.") && !n.endsWith(".sw");
+    }
 
     private byte[] injectCachedConfig(byte[] annexB, MirrorProtocol.NaluInfo info) {
         if (!info.hasIdr) return annexB;
@@ -252,6 +334,7 @@ public final class MirrorDecoder {
             } else if (idx >= 0) {
                 try {
                     codec.releaseOutputBuffer(idx, true);
+                    statFramesOut++;
                 } catch (Exception ignored) { /* stale surface */ }
                 if ((bi.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break;
             }
